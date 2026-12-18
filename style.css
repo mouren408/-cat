@@ -1,0 +1,121 @@
+#little-study-pet {
+    position: fixed;
+    left: 0;
+    top: 0;
+    /* 只有实际画出的部分需要合成，宿主不铺满整屏。 */
+    width: 0;
+    height: 0;
+    transform: translateZ(0);
+    z-index: 31;
+    pointer-events: none;
+    overflow: visible;
+    user-select: none;
+}
+
+#little-study-pet[hidden] {
+    display: none;
+}
+
+#little-study-pet-settings .pet-group {
+    padding-block: .7em;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .48em;
+    line-height: 1.5;
+}
+#little-study-pet-settings .pet-group + .pet-group {
+    border-top: 1px solid #a1908f66;
+    padding-top: .95em;
+}
+#little-study-pet-settings label {
+    margin: 0;
+    font: inherit;
+    min-width: 0;
+}
+#little-study-pet-settings .pet-line,
+#little-study-pet-settings label.checkbox_label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .5em;
+    min-height: 40px;
+}
+#little-study-pet-settings label.checkbox_label {
+    justify-content: flex-start;
+    cursor: pointer;
+}
+#little-study-pet-settings .pet-line select {
+    max-width: 60%;
+    width: 6.6em;
+    color: inherit;
+    font: inherit;
+    margin: 0;
+    min-height: 37px;
+    border: 1px solid #a1908f99;
+    border-radius: .62em;
+    padding: .2em .55em;
+    background-color: transparent;
+}
+#little-study-pet-settings select option {
+    color: CanvasText;
+    background-color: Canvas;
+}
+#little-study-pet-settings input[type="range"] {
+    display: block;
+    width: 100%;
+    margin: .25em 0 0;
+}
+#little-study-pet-settings output {
+    float: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+#little-study-pet-settings .pet-buttons {
+    display: grid;
+    gap: .5em;
+    grid-template-columns: minmax(0,1fr) minmax(5.5em,36%);
+}
+#little-study-pet-settings button {
+    font: inherit;
+    font-size: .92em;
+    line-height: 1.35;
+    text-align: center;
+    color: inherit;
+    border: 1px solid #a1908f88;
+    background: transparent;
+    border-radius: .82em;
+    padding: .45em .38em;
+    min-height: 42px;
+    min-width: 0;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+#little-study-pet-settings .pet-hide {
+    border: none;
+    font-size: .88em;
+    padding-inline: .75em;
+}
+#little-study-pet-settings .pet-stats,
+#little-study-pet-settings button[aria-pressed=true] {
+    background-color: #ed985b33;
+    border-color: #e2966180;
+    font-weight: 600;
+}
+#little-study-pet-settings button:disabled {
+    cursor: default;
+    opacity: .48;
+}
+#little-study-pet-settings button:enabled:hover {
+    border-color: currentColor;
+    background-color: #ed985b29;
+}
+#little-study-pet-settings small {
+    display: block;
+    font-size: .83em;
+    line-height: 1.55;
+    opacity: .88;
+}
+#little-study-pet-settings .pet-hint:empty {
+    display: none;
+}
+#little-study-pet-settings .pet-credit { font-variant-numeric: tabular-nums; }
