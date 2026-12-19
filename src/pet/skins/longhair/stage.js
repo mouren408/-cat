@@ -1,10 +1,13 @@
 import { drawings } from './art.js';
 
 // 插件在影子根内放一份，样片里的六只猫共用一份。只给用过的姿势准备另外两套笔迹。
-export function installBook(root) {
+let originals;
+export function installBook(root, lazy = false) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.style.cssText = 'position:absolute;width:0;height:0;pointer-events:none';
-    svg.innerHTML = '<defs>' + drawings + '</defs>';
+    svg.innerHTML = '<defs>' + (lazy ? '' : drawings) + '</defs>';
+    // 布偶只在第一次用到某个姿势时装入该组，避免酒馆每次改主题都带上万条路径。
+    if (lazy) originals ??= new Map(Array.from(drawings.matchAll(/<g id="([^"]+)">[\s\S]*?<\/g>/g), m => [m[1], m[0]]));
     root.append(svg);
     const defs = svg.firstElementChild;
     const images = new Map(Array.from(defs.children, (node) => [node.id, node]));
@@ -12,6 +15,10 @@ export function installBook(root) {
     return (name, pen) => {
         const id = pen ? name + '-' + pen : name;
         if (!ready.has(id)) {
+            if (lazy && !images.has(name)) {
+                defs.insertAdjacentHTML('beforeend', originals.get(name));
+                images.set(name, defs.lastElementChild);
+            }
             const cat = images.get(name);
             const copy = pen ? cat.cloneNode(true) : cat;
             if (pen) {
@@ -65,7 +72,7 @@ export const stage = `
 :host([data-placing]) button{outline:2px dashed #ffb56c;outline-offset:4px}
 :host([data-dark]) .rim,.dark .rim{display:inline;--edge:5px;stroke:#fff4e6}
 @keyframes longhair-breathe {44%{transform:translateY(-0.88px)}}
-@media (prefers-reduced-motion:no-preference){.studio [data-id=breath]{animation:longhair-breathe 4.1s ease-in-out infinite}
+@media (prefers-reduced-motion:no-preference){.studio [data-id=breath],.rag-paper canvas{animation:longhair-breathe 4.1s ease-in-out infinite}
 .studio.paused [data-id=breath]{animation-play-state:paused}}
 .toy{z-index:1;pointer-events:auto;touch-action:none;border-radius:50%;cursor:pointer}
 </style>

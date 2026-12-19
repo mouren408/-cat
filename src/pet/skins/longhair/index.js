@@ -1,3 +1,4 @@
+import { createInk } from './ink.js';
 import { games } from './play.js';
 import { createIdle, variant } from './idle.js';
 import { scenes } from './scenes.js';
@@ -12,13 +13,16 @@ import { installBook, stage } from './stage.js';
 // 同一份绘制入口供插件和逐帧样片使用。原点是脚底，所有道具按猫宽同比缩放。
 export function createLonghair(root, breed, sampleBook) {
     root.innerHTML = stage;
-    const ref = sampleBook || installBook(root);
+    const ref = sampleBook || installBook(root, breed === 'ragdoll');
     const svg = root.querySelector('.studio');
     // 两种花色共用同一副骨架。换色时保留原画、呼吸时钟和脚下的道具。
+    let paper, lastPrint;
     function recolor(next) {
         if (next !== 'ragdoll' && next !== 'chinchilla') return false;
         svg.classList.toggle('rag', next === 'ragdoll');
         svg.classList.toggle('silver', next === 'chinchilla');
+        breed = next;
+        if (lastPrint) redraw(...lastPrint);
         return true;
     }
     recolor(breed);
@@ -46,27 +50,41 @@ export function createLonghair(root, breed, sampleBook) {
         still, previousFocus, yawnAt = 0, noticeAt = 0;
     if (!sampleBook) parts.layer.id = 'live-ink';
     const page = pages(ref, root, !sampleBook && parts.layer);
-    function redraw(pose, stroke, ink) {
+    function redraw(s, stroke, point, size) {
+        if (!sampleBook) lastPrint = [s, stroke, point, size];
+        const { pose, ink } = s;
         const href = ref(pose, stroke);
-        const mid = ink && page(ink.from, ink.to, ink.t);
-        // 浅底无需生成第二份 SVG 影子树。切换主题的同一帧重新取当前轮廓。
         const dark = sampleBook ? document.body.classList.contains('dark') : root.host.hasAttribute('data-dark');
+        const x = ((s.gaze || 0) * 3.6).toFixed(2), y = ((s.gazeY || 0) * 2.6).toFixed(2);
+        if (!sampleBook && breed === 'ragdoll' && paper === undefined) paper = createInk(svg, () => {
+            if (svg.isConnected && !root.host.hidden && lastPrint) redraw(...lastPrint);
+        });
+        // 道具既在身后又在身前时仍由原来的 SVG 一次排好层序。
+        const fast = paper && breed === 'ragdoll' &&
+            !((s.writer || s.machine || s.print) && (s.ball || s.moth || s.dot));
+        let row, peek;
+        const mid = ink && page(ink.from, ink.to, ink.t, fast && ((data, up) => {row = data; peek = up;}));
         const direct = !sampleBook && mid?.startsWith('#ink-');
-        if (dark) attr(rim, 'href', direct ? '#live-ink' : mid || href);
+        const id = mid || href;
+        if (!sampleBook && mid && !direct) ref(mid.slice(1), 0);
+        const bitmap = fast && paper.draw(id, row, row ? null : root.getElementById(id.slice(1)),
+            size, dark, +x, (row ? peek : id.startsWith('#peek')) ? 1 : +y, point, s);
+        if (paper) paper.body.style.visibility = bitmap ? '' : 'hidden';
+        // 2D 上下文丢失时同帧回到 SVG。看向同一处时不反复写入继承属性。
+        if (!bitmap && row) page(ink.from, ink.to, ink.t);
+        const style = parts.skin.style;
+        if (style.getPropertyValue('--gaze') !== x+'px') style.setProperty('--gaze', x+'px');
+        if (style.getPropertyValue('--gaze-y') !== y+'px') style.setProperty('--gaze-y', y+'px');
+        if (dark && !bitmap) attr(rim, 'href', direct ? '#live-ink' : id);
         else if (rim.hasAttribute('href')) rim.removeAttribute('href');
         attr(parts.figure, 'href', href);
-        // 原画和补间每次只显示一个，深底的白边也用同一张。
-        show(parts.layer, direct);
+        show(parts.figure, !bitmap && !mid);
+        show(parts.layer, !bitmap && direct);
+        show(parts.between, !bitmap);
         if (direct) attr(parts.layer, 'data-page', mid);
         else parts.layer.removeAttribute('data-page');
-        if (mid) {
-            show(parts.figure, false);
-            if (direct) parts.between.removeAttribute('href');
-            else attr(parts.between, 'href', mid);
-        } else if (parts.figure.style.display === 'none') {
-            parts.between.removeAttribute('href');
-            show(parts.figure, true);
-        }
+        if (mid && !direct) attr(parts.between, 'href', mid);
+        else parts.between.removeAttribute('href');
     }
     let guide = director();
     const feet = footing();
@@ -254,10 +272,8 @@ export function createLonghair(root, breed, sampleBook) {
         svg.style.width = svg.style.height = size + 'px';
         svg.style.transform =
             'translate3d(' + (point.x - size / 2) + 'px,' + (point.y - 200 * unit) + 'px,0)';
-        parts.skin.style.setProperty('--gaze', ((s.gaze || 0) * 3.6).toFixed(2) + 'px');
-        parts.skin.style.setProperty('--gaze-y', ((s.gazeY || 0) * 2.6).toFixed(2) + 'px');
         const quiet = s.purr !== undefined || /^(belly|halfRoll|roll|side|nap|purr|delight)/.test(s.pose);
-        redraw(s.pose, quiet || !sampleBook ? 0 : (stroke ?? 0), s.ink);
+        redraw(s, quiet || !sampleBook ? 0 : (stroke ?? 0), point, size);
         attr(
             parts.skin,
             'transform',

@@ -36,7 +36,7 @@ export function pages(book, root, layer) {
     const paint = layer && painter(layer);
     const defs = root.querySelector('defs') || document.querySelector('defs');
     const recent = new Map();
-    function page(from, to, progress) {
+    function page(from, to, progress, drawRow) {
         if (from === to || !from || !to || !(progress > 0 && progress <= 1)) return null;
         const reverse = from > to;
         const pair = reverse ? to + '/' + from : from + '/' + to;
@@ -48,6 +48,10 @@ export function pages(book, root, layer) {
         const row = samples[i-1];
         const id = 'ink-' + pair.replace('/','-') + '-' + i;
         const peek = from.startsWith('peek') && to.startsWith('peek');
+        if (drawRow) {
+            drawRow(row, peek);
+            return '#' + id;
+        }
         const eyes = 'translate(var(--gaze,0px),' + (peek ? '1px' : 'var(--gaze-y,0px)') + ')';
         if(paint) {
             paint(row, eyes);

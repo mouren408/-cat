@@ -6,7 +6,7 @@ import { bindGestures } from './gestures.js';
 import { bindEvents } from './generation.js';
 import { skins } from './skins/index.js';
 import { clamp, ease, toss } from './motion.js';
-import { createLayout } from './layout.js';
+import { createLayout, clearZeroBlur } from './layout.js';
 import { createRhythm } from './rhythm.js';
 import { controls } from './settings.js';
 
@@ -87,9 +87,21 @@ export async function mountPet(ctx, stats) {
         lastRequest = -Infinity;
     const enabled = () => settings.visible && !temp && !document.hidden;
     const layout = createLayout(settings, reposition);
+    const syncPanels = clearZeroBlur(() => enabled() && skin === 'ragdoll');
+    // 顶层弹窗可能在另外两个影子根中。拖动镭射时不要让猫对票面下的手作反应，
+    // 也不要在每个 pointermove 上遍历整个酒馆去找 :modal。
+    const dialogs = document.getElementsByTagName('dialog');
+    let albumDialog, statsDialog;
+    function dialogOpen() {
+        if (!albumDialog?.isConnected)
+            albumDialog = document.getElementById('little-study-album')?.shadowRoot?.querySelector('dialog');
+        if (!statsDialog?.isConnected)
+            statsDialog = document.getElementById('little-study-stats')?.shadowRoot?.querySelector('dialog');
+        if (document.fullscreenElement || albumDialog?.open || statsDialog?.open) return true;
+        for (const dialog of dialogs) if (dialog.open && dialog.matches(':modal')) return true;
+        return false;
+    }
     // 借用本来就要出门的一趟。没有新的轮询，睡着、阅读或工作时不会为了找人醒来。
-    const dialogOpen = () => document.querySelector(':modal') ||
-        document.getElementById('little-study-stats')?.shadowRoot?.querySelector('dialog[open]');
     const visitTime = () => Date.now() + (settings.idleMode === 'rare' ? 2 : 1) * (240000 + 120000 * Math.random());
     let visitAt = visitTime();
     const rhythm = createRhythm((move, options) => {
@@ -182,6 +194,7 @@ export async function mountPet(ctx, stats) {
         clear();
         ui.status(placing, temp);
         host.hidden = !enabled();
+        syncPanels();
         anchor = null;
         delete host.dataset.busy;
         if (touch) rhythm.touch();
@@ -1513,6 +1526,7 @@ export async function mountPet(ctx, stats) {
             }
             if (skin !== settings.skin) {
                 skin = settings.skin;
+                syncPanels();
                 if (cat.recolor?.(skin)) {
                     labelButton();
                     return;
@@ -1669,6 +1683,7 @@ export async function mountPet(ctx, stats) {
                 }
             }
         }
+        syncPanels();
         dark = isDark(map.chat || document.body);
         host.toggleAttribute('data-dark', dark);
         // 动作中也和窗口一起挪。撤下上一帧约好的回调，当前画面沿用动作进度和脚底。

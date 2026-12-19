@@ -41,6 +41,6 @@ export const sheets = [
     { title: '骰子与打孔', art: 'desk', finish: 'holo', ids: ['06', '07', '17', '18'] },
     { title: '晨昏之间', art: 'sky', finish: 'cyan', ids: ['09', '04', '10', '19'] },
     { title: '这只手我认得', art: 'hand', finish: 'emboss', ids: ['21', '22', '23', '24'] },
-    { title: '纸船邮局', art: 'boat', finish: 'vellum', ids: ['25', '26', '27', '28'] },
+    { title: '纸船邮局', art: 'boat', finish: 'watercolor', ids: ['25', '26', '27', '28'] },
     { title: '窗边的树', art: 'tree', finish: 'wood', ids: ['45', '46', '47', '48'] },
 ];

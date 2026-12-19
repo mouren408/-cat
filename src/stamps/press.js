@@ -19,10 +19,15 @@ function texture() {
     let seed = 983;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const pixels = ctx.createImageData(256,256);
-    for (let i=0;i<pixels.data.length;i+=4) {
+    const bytes = pixels.data;
+    for (let i=0;i<bytes.length;i+=4) {
         const light = random() > .55;
         const n = random();
-        pixels.data.set(light ? [255,251,222,108*n*n] : [68,39,12,80*n*n],i);
+        // 不为每个像素单独分配数组。仍按同一种子、同一顺序写入四个通道。
+        bytes[i] = light ? 255 : 68;
+        bytes[i+1] = light ? 251 : 39;
+        bytes[i+2] = light ? 222 : 12;
+        bytes[i+3] = (light ? 108 : 80)*n*n;
     }
     ctx.putImageData(pixels,0,0);
     for (let i=0;i<1750;i++) {
@@ -40,6 +45,24 @@ function texture() {
 }
 
 // 以圆孔中心为准排齿，横竖交点共用圆孔。复用孔线做凹边、透光的纸毛和阴影。
+// 直接裁纸，不为每张纸绘整幅亮度蒙版。偶奇规则下，纵排跳过已由横排打过的 9 个交点。
+const perforated = new Map();
+function sheetClip(holes,r) {
+    const key = holes + ':' + r;
+    if (perforated.has(key)) return perforated.get(key);
+    const arc = 'm-'+r+' 0a'+r+' '+r+' 0 1 0 '+(2*r)+' 0a'+r+' '+r+' 0 1 0 -'+(2*r)+' 0Z';
+    let d = 'M0 0H408V464H0Z';
+    for (let band=0; band<3; band++) {
+        for (let i=0; i<=2*holes; i++) {
+            const t = i*180/holes;
+            d += 'M'+(+(24+t).toFixed(3))+' '+(52+band*180)+arc;
+            if (i%holes) d += 'M'+(24+band*180)+' '+(+(52+t).toFixed(3))+arc;
+        }
+    }
+    const svg = '<clipPath id="perforated" clipPathUnits="userSpaceOnUse"><path clip-rule="evenodd" fill-rule="evenodd" d="'+d+'"/></clipPath>';
+    perforated.set(key,svg);
+    return svg;
+}
 function perforations({holes, radius:r, rim, edge, fuzz}) {
     const row = repeat(2*holes+1, i => {
         const x = +(i*180/holes).toFixed(3);
@@ -48,9 +71,7 @@ function perforations({holes, radius:r, rim, edge, fuzz}) {
     const cross = repeat(3,i => at(24,52+i*180,use('row')) + at(24+i*180,52,use('row'),1,90));
     return `<path id="row" d="${row}"/>
         <g id="cuts">${cross}</g>
-        <mask id="perforated" maskUnits="userSpaceOnUse" x="0" y="0" width="408" height="464">
-          <rect width="408" height="464" fill="white"/><use href="#cuts" fill="black"/>
-        </mask>
+        ${sheetClip(holes,r)}
         <g id="rims" fill="none">
           <use href="#cuts" stroke="${rim}" stroke-width="1.38" opacity=".71" y=".48"/>
           <use href="#cuts" stroke="${edge}" stroke-width="1.25" opacity=".94" y="-.45"/>
@@ -118,12 +139,16 @@ function impression(date, finish) {
     const image = cancellation(date);
     return `<g class="imprint">
         ${at(.3,1.1,tint(finish==='cyan'?'#142650':'#fff5d9c2',image))}
-        <g mask="url(#dry)">${tint(({cyan:'#d6feff',holo:'#292550',gold:'#6d2a22'})[finish]||'#843327',image)}</g>
+        <g mask="url(#dry)">${tint(({cyan:'#d6feff',holo:'#292550',gold:'#6d2a22',watercolor:'#465c86'})[finish]||'#843327',image)}</g>
     </g>`;
 }
 
 export function plates() {
-    return `<svg aria-hidden="true" width="0" height="0" style="position:absolute"><defs>
+    return `<svg aria-hidden="true" width="0" height="0" style="position:absolute">${paperDefs()}</svg>`;
+}
+
+export function paperDefs() {
+    return `<defs>
         ${patterns()}${register}
         <mask id="dry" maskUnits="userSpaceOnUse" x="-48" y="-48" width="165" height="96">
             ${box(-48,-48,165,96,'#dbdbdb')}
@@ -131,7 +156,7 @@ export function plates() {
             <path stroke="#262626" stroke-width=".85" stroke-dasharray="2 3 .3 7 1 4"
                 d="${repeat(52,i=>'M-46 '+(i*2-53)+'l160 12')}"/>
         </mask>
-    </defs></svg>`;
+    </defs>`;
 }
 
 // 同一画稿用于版纸、单枚放大和整版放大。只在可见页面装载对应的插画。
@@ -195,7 +220,7 @@ export function pane(sheet, page, data, delays) {
     const mark = dates.length===sheet.ids.length ? at(341,370,impression(dates.sort().at(-1),sheet.finish),.86,-18) : '';
     const artwork = at(24,52,use('illustration')+blanks+line(f.rim,'M0 0H360V360H0Z',.9));
     return svg('0 0 408 464',plate(sheet)+
-        `<g mask="url(#perforated)">
+        `<g clip-path="url(#perforated)">
             ${box(0,0,408,464,'url(#paper)')}
             ${artwork}
             ${surface(f,408,464)}
@@ -222,21 +247,26 @@ function torn({holes,radius}) {
 export function print(sheet, i, item) {
     const f=finishes[sheet.finish], teeth=torn(f);
     const id=sheet.ids[i], color=sheet.finish==='cyan'?'#0d2951':f.palette[i];
-    const accent=({gold:'url(#gilt)',holo:'url(#prism)',cyan:f.ink})[sheet.finish]||ivory;
+    // 水彩纸留白，不压原来的深底扭索纹。票名和细框用同一色墨。
+    const water = sheet.finish==='watercolor';
+    const border = water
+        ? line(color,'M13 13H207V243H13Z',.7)
+        : box(11,11,198,234,sheet.finish==='holo'?'url(#grooves)':'url(#lathe)');
+    const accent=({gold:'url(#gilt)',holo:'url(#prism)',cyan:f.ink,watercolor:color})[sheet.finish]||ivory;
     const view=[i%2*180,Math.floor(i/2)*180,180,180].join(' ');
     const trim = at(36,221,use('emblem'),.78)+at(184,221,use('emblem'),.78);
-    // 「四脚着地」的两只前爪正搭在页沿。把单枚日期戳挪到空着的右上角。
-    const [postX,postY,postScale] = id==='23' ? [166,46,.74] : [163,160,.86];
+    // 单枚的右下角给「顺毛」的脸和「回邮」的火漆多留些空白。
+    const [postX,postY,postScale] = id==='22' || id==='25' ? [172,174,.73] : [163,160,.86];
     const motif = item ? `
-        ${box(11,11,198,234,color)}
-        ${box(11,11,198,234,sheet.finish==='holo'?'url(#grooves)':'url(#lathe)')}
+        ${box(11,11,198,234,water ? color+'20' : color)}
+        ${border}
         <svg x="20" y="20" width="180" height="180" viewBox="${view}">${use('illustration')}</svg>
-        ${line(accent,'M20 20H200V200H20Z',1.3)}
-        ${line(accent,'M24 24H196V196H24Z',.55)}
+        ${line(accent,'M20 20H200V200H20Z',water ? .85 : 1.3)}
+        ${line(water ? f.edge : accent,'M24 24H196V196H24Z',.55)}
         ${box(20,20,56,20,color)}
         ${type(48,34,'№ '+id.padStart(4,'0'),11,ivory)}
-        ${box(52,204,116,35,color)}
-        ${tint(ivory,trim)}
+        ${water ? '' : box(52,204,116,35,color)}
+        ${tint(water ? color : ivory,trim)}
         ${type(110,228,stamps[id][0],stamps[id][0].length>5?16:19,accent,'serif')}
         ${at(postX,postY,impression(item.date,sheet.finish),postScale,-16)}` : at(20,32,use('blank'));
     return svg('0 0 220 256',`<defs><clipPath id="torn"><path d="${teeth}"/></clipPath></defs>

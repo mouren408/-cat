@@ -1,3 +1,4 @@
+import { paperCache } from './paper.js';
 import { sheets, stamps } from './catalog.js';
 import { postmark, mascot } from './art.js';
 import { plates, pane, print, picture } from './press.js';
@@ -64,6 +65,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
     const $ = selector => root.querySelector(selector);
     const book = $('.album'), detail = $('.detail'), leaf = $('.leaf');
     const entries = [], presented = new Set();
+    const paper = paperCache();
     let releaseLight;
     let page = 0, theme, data, active, start, scheduled;
 
@@ -119,6 +121,14 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
     }
     function open() {
         if (book.open) return;
+        // 酒馆已关闭模糊时，邮票册不单独给全屏再加 5px。独立小样的桌面是实色渐变，
+        // 再模糊它背后的页面也看不到。详情仍按酒馆偏好处理。
+        const css = getComputedStyle(document.body);
+        const plain = document.body.classList.contains('no-blur') ||
+            css.getPropertyValue('--blurStrength').trim() === '0';
+        const desk = css.getPropertyValue('--album-desk').trim();
+        book.classList.toggle('plain', plain || !!desk);
+        detail.classList.toggle('plain', plain);
         notify();
         applyTheme();
         void flush?.();
@@ -139,17 +149,26 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
                 <small>${n} / ${s.ids.length}</small></button>`;
         }).join('');
     }
-    function draw() {
+    function draw(turning = false) {
         const sheet = sheets[page], n = count(sheet);
-        for (const progress of root.querySelectorAll('.progress')) {
-            const size = Object.keys(data).length;
-            progress.querySelector('b').textContent = size;
-            progress.querySelector('i').style.width = size / total * 100 + '%';
-        }
         const current = root.activeElement?.dataset;
-        const scroll = $('nav').scrollTop;
-        $('nav').innerHTML = directory();
-        $('nav').scrollTop = scroll;
+        if (turning) {
+            // 目录和总进度只在收票时更新。翻页只换选中项，先滚目录再写新画，
+            // 避免 scrollIntoView 强迫浏览器在点击回调里排版整张 SVG。
+            const target = $('nav [data-index="'+page+'"]');
+            if (!matchMedia('(max-width:840px)').matches) target.scrollIntoView({block:'nearest'});
+            $('nav [aria-current=true]').setAttribute('aria-current','false');
+            target.setAttribute('aria-current','true');
+        } else {
+            const scroll = $('nav').scrollTop;
+            for (const progress of root.querySelectorAll('.progress')) {
+                const size = Object.keys(data).length;
+                progress.querySelector('b').textContent = size;
+                progress.querySelector('i').style.width = size / total * 100 + '%';
+            }
+            $('nav').innerHTML = directory();
+            $('nav').scrollTop = scroll;
+        }
         const title = `<span class="serial">${no(page)}</span><h2>${sheet.title}</h2><small>${n} / ${sheet.ids.length}</small>`;
         const complete = n === sheet.ids.length;
         const badge = complete ? `<button class="badge" aria-label="已集齐，放大整版">${postmark}已集齐 ${icon('next')}</button>` : '';
@@ -171,30 +190,51 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         }).join('');
         $('.grid').innerHTML = `<div class="pane ${sheet.finish}">${pane(sheet,page,data,delays)}${film(sheet,data)}
             <div class="fields">${buttons}</div></div>`;
-        if (!detail.open) light($('.pane'));
+        const el = $('.pane');
+        if (!detail.open) light(el);
+        // 新票须等落印结束。收票/已读也会重建纸面，不能接上旧版的异步结果。
+        if (el.querySelector('.rainbow') && (arrivals || (!turning && book.open))) {
+            const refresh = () => {
+                if (el.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+                    paper.place(el,page,data);
+            };
+            if (arrivals) setTimeout(refresh, 1100 + 85*arrivals);
+            else refresh();
+        }
         $('.page').innerHTML = `<b>${no(page)}</b><span>/</span>${String(sheets.length).padStart(2,'0')}`;
         $('.prev').disabled = !page;
         $('.next').disabled = page === sheets.length-1;
         $('.grid').classList.toggle('celebrate',complete && arrivals>0);
         if (current?.stamp) $('[data-stamp="'+current.stamp+'"]')?.focus({preventScroll:true});
-        if (current?.index) $('nav [data-index="'+current.index+'"]')?.focus({preventScroll:true});
+        if (!turning && current?.index) $('nav [data-index="'+current.index+'"]')?.focus({preventScroll:true});
     }
     function turn(step) {
         if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
             // 版张更换时连同旧动画一起移除，常驻页不保留上一版的变换和点击区域。
-            $('.pane').animate([
-                {transform:`perspective(950px) rotateY(${step*26}deg) translateX(${step*5}%)`,opacity:.24,filter:'brightness(.84)'},
+            const el = $('.pane');
+            // 原来的 brightness 会把阴影、蒙版和反光一起送进离屏滤镜。
+            // 叠一张同亮度的黑片，只需要合成透明度，不再改变整页的滤镜。
+            const dim = document.createElement('i');
+            dim.style.cssText = 'position:absolute;inset:0;pointer-events:none;background:black;opacity:0';
+            el.append(dim);
+            const timing = {duration:335,easing:'ease-out'};
+            const shade = dim.animate([{opacity:.16},{opacity:0}],timing);
+            shade.onfinish = shade.oncancel = () => dim.remove();
+            el.classList.add('turning');
+            const animation = el.animate([
+                {transform:`perspective(950px) rotateY(${step*26}deg) translateX(${step*5}%)`,opacity:.24},
                 {transform:`perspective(950px) rotateY(${-step*2}deg)`,opacity:1,offset:.76},
                 {transform:'none'}
-            ],{duration:335,easing:'ease-out'});
+            ],timing);
+            animation.onfinish = animation.oncancel = () => el.classList.remove('turning');
+            if (!el.querySelector('.arrival')) paper.place(el,page,data,step,animation);
         }
     }
     function go(index) {
         if (!sheets[index] || page===index) return;
         const step = Math.sign(index-page);
         page = index;
-        draw();
-        $('nav [aria-current=true]').scrollIntoView({block:'nearest'});
+        draw(true);
         turn(step);
     }
     function show(key) {
@@ -275,6 +315,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         resetDice();
         book.querySelector('svg[width="0"]')?.remove();
         light(null);
+        paper.clear();
         $('.grid').replaceChildren();
     };
     detail.onclose = () => {

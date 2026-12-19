@@ -15,13 +15,46 @@ export function reflect(surface) {
     if (!rainbow) return;
     const shine=surface.querySelector('.shine i');
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-    let events, frame, x, y, neutral, tiltAfter=0;
+    const shell=surface.closest('article,dialog');
+    const cacheable=typeof ResizeObserver==='function' && surface.getAnimations && shell?.getAnimations;
+    let events, frame, x, y, neutral, tiltAfter=0, box, moving=false;
+    let pointer, lastX, lastY;
+    const invalidate = () => { box = null; };
+    function bounds() {
+        if (box) return box;
+        const rect = surface.getBoundingClientRect();
+        // 首帧可能晚到，按翻页和打开详情的实际结束时间缓存。只看票面及外壳，
+        // 不扫描整页，也不等待反光膜本身的持续过渡。
+        if (!rect.width || !rect.height) return null;
+        // 老 WebView 缺少动画或大小通知时不沿用旧坐标，仍然只在有输入的帧测一次。
+        if (cacheable && !moving) {
+            const turns = [...surface.getAnimations(), ...shell.getAnimations()].filter(a =>
+                a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming?.().endTime));
+            if (!turns.length) box = rect;
+            else {
+                moving = true;
+                Promise.allSettled(turns.map(a => a.finished)).then(() => { moving = false; });
+            }
+        }
+        return rect;
+    }
     const signed = v=>Math.max(-1,Math.min(1,v));
-    function aim(u,v) {
-        x=signed(u); y=signed(v);
+    function schedule() {
         if (frame) return;
         frame=requestAnimationFrame(()=>{
             frame=0;
+            // 同一屏刷新内只取最后一个落点，横竖屏切换和滚动先使矩形失效。
+            if (pointer) {
+                const {clientX,clientY}=pointer;
+                pointer=null;
+                const rect=bounds();
+                if (!rect) return;
+                x=signed((clientX-rect.left)/rect.width*2-1);
+                y=signed((clientY-rect.top)/rect.height*2-1);
+            }
+            if (x===lastX && y===lastY) return;
+            lastX=x;
+            lastY=y;
             rainbow.style.transform=`translate3d(${x*17}%,${y*13}%,0)`;
             shine.style.transform=`translate3d(${x*23}%,${y*23}%,0)`;
         });
@@ -29,8 +62,9 @@ export function reflect(surface) {
     function move(e) {
         if (!e.isPrimary) return;
         tiltAfter=performance.now()+1400;
-        const bounds=surface.getBoundingClientRect();
-        aim((e.clientX-bounds.left)/bounds.width*2-1,(e.clientY-bounds.top)/bounds.height*2-1);
+        if (e.type === 'pointerdown') invalidate();
+        pointer={clientX:e.clientX,clientY:e.clientY};
+        schedule();
     }
     function tilt({gamma,beta}) {
         if (!Number.isFinite(gamma)||!Number.isFinite(beta)||document.hidden||performance.now()<tiltAfter) return;
@@ -45,13 +79,18 @@ export function reflect(surface) {
         const angle=a*Math.PI/180;
         const dx=u*Math.cos(angle)+v*Math.sin(angle);
         const dy=v*Math.cos(angle)-u*Math.sin(angle);
-        if (Math.abs(signed(dx)-x)>.03 || Math.abs(signed(dy)-y)>.03) aim(dx,dy);
+        if (Math.abs(signed(dx)-x)>.03 || Math.abs(signed(dy)-y)>.03) {
+            x=signed(dx); y=signed(dy);
+            schedule();
+        }
     }
     function stop() {
         events?.abort();
         cancelAnimationFrame(frame);
         frame=0;
-        neutral=null;
+        neutral=pointer=null;
+        lastX=lastY=undefined;
+        invalidate();
         x=y=0;
     }
     function sync() {
@@ -64,6 +103,18 @@ export function reflect(surface) {
         const options={signal:events.signal,passive:true};
         surface.addEventListener('pointermove',move,options);
         surface.addEventListener('pointerdown',move,options);
+        if (cacheable) {
+            surface.addEventListener('pointerenter',invalidate,options);
+            window.addEventListener('resize',invalidate,options);
+            window.addEventListener('pageshow',invalidate,options);
+            window.visualViewport?.addEventListener('resize',invalidate,options);
+            window.visualViewport?.addEventListener('scroll',invalidate,options);
+            surface.getRootNode().addEventListener('scroll',invalidate,{...options,capture:true});
+            const resize = new ResizeObserver(invalidate);
+            resize.observe(surface);
+            resize.observe(shell);
+            events.signal.addEventListener('abort',()=>resize.disconnect(),{once:true});
+        }
         // 不主动弹出传感器授权窗。浏览器不给读数时直接用手指拖动。
         if (navigator.maxTouchPoints) window.addEventListener('deviceorientation',tilt,options);
     }

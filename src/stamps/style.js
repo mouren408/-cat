@@ -1,3 +1,9 @@
+export const lettering = `.mono,.micro {font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-weight:600}
+.micro {letter-spacing:1.7px}
+.serif {font-family:"Kaiti SC",KaiTi,"Noto Serif CJK SC",serif;font-weight:800;letter-spacing:1px}
+.imprint {opacity:.94}
+`;
+
 export const albumStyle = `
 :host { all:initial }
 * { box-sizing:border-box }
@@ -18,6 +24,7 @@ dialog {
  --dip:#0006; --high:#ffffff23; --shade:#0005; --red:#ff997c;
 }
 dialog::backdrop {background:#211f2073; backdrop-filter:blur(5px)}
+dialog.plain::backdrop {backdrop-filter:none}
 button { position:relative; color:inherit; border:0; background:none; font:inherit; padding:0; cursor:pointer; border-radius:10px; touch-action:manipulation }
 button:disabled { opacity:.4; cursor:default }
 button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
@@ -78,14 +85,15 @@ header { flex:none; gap:10px; border-bottom:1px solid var(--line); padding-botto
  transform-origin:left; position:relative; width:min(100%,87.93cqh); aspect-ratio:408/464; isolation:isolate;
  color-scheme:light; box-shadow:1px 1px 1px #36271187,2px 3px 4px #57341747;
 }
+.album .pane.turning {will-change:transform,opacity;box-shadow:none}
+.book:has(.turning) main:after {visibility:hidden}
+.pane.turning:before,.pane.turning:after {box-shadow:none}
+.pane>canvas {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .pane:before,.pane:after {content:"";position:absolute;inset:3% 1% 0; z-index:-1; border-radius:6%; pointer-events:none}
 .pane:before {background:#301c0b42;transform:rotate(1.2deg);box-shadow:3px 7px 12px #36230f59}
 .pane:after {top:80%;left:28%;transform:rotate(2deg);box-shadow:0 8px 9px #2716093d}
 
-.mono,.micro {font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-weight:600}
-.micro {letter-spacing:1.7px}
-.serif {font-family:"Kaiti SC",KaiTi,"Noto Serif CJK SC",serif;font-weight:800;letter-spacing:1px}
-.imprint {opacity:.94}
+${lettering}
 /* 只在同一张纸的画心上分四块触控区域，孔线没有间距。 */
 .fields,.pane>.rainbow,.pane>.shine {position:absolute;inset:calc(52 / 464 * 100%) calc(24 / 408 * 100%)}
 .fields {display:grid;grid-template:1fr 1fr / 1fr 1fr }
@@ -178,6 +186,10 @@ footer .key {width:53px;border-radius:15px;height:38px}
 .pane.cyan {box-shadow:0 1px #446e93,0 3px 5px #0a1c39a1}
 .cyan .hint,.big.cyan span {color:#c4eaff;text-shadow:0 1px #162844}
 .holo .hint,.big.holo span {color:#354366;text-shadow:0 1px #fff}
+/* 码头猫的耳朵贴着右上角，把新签留在左侧水面。 */
+.watercolor [data-stamp="28"] .new {left:4%;right:auto}
+.whole.watercolor {border-color:#fffcf5}
+.watercolor .hint,.big.watercolor span {color:#425c78;text-shadow:0 1px #fff}
 .whole.cyan {border-color:#22456c}
 .whole.holo {border-color:#b9d6f7}
 .whole.gold {border-color:#f6deaa}
@@ -197,7 +209,7 @@ footer .key {width:53px;border-radius:15px;height:38px}
 }
 @media(prefers-reduced-motion:no-preference) {
  .holo:has(.rainbow),.holo:has(.rainbow) .slot {touch-action:pinch-zoom}
- .rainbow i,.shine i {transition:transform .36s ease-out}
+ .rainbow i,.shine i {will-change:transform;transition:transform .36s ease-out}
 }
 .reveal {opacity:0}
 .strike,.burst {display:none}

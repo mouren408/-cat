@@ -45,12 +45,12 @@ export const finishes = {
         paper:['#ede5d8','#fffef8','#f8f4eb','#fffef8','#ded2c1'],
         blank:['#faf7ef','#ece6dc','#d7cdbc'],
     },
-    vellum: {
-        name:'描图纸叠印', label:'VELLUM', ink:'#28566d', rim:'#336e84', edge:'#effeff',
-        palette:['#b54437','#14597e','#1d6b7d','#244e6a','#71bfce','#ffa284'],
-        holes:28, radius:1.41, grain:.22, light:.74, fuzz:.24,
-        paper:['#acd6da','#ecf9f8','#cfe7ea','#f4fcff','#bbe0e8'],
-        blank:['#effbfd','#daeff2','#bdd5dd'],
+    watercolor: {
+        name:'透明水彩', label:'WATERCOLOR', ink:'#526e8b', rim:'#879fba', edge:'#fffef9',
+        palette:['#a4536c','#476788','#75648e','#457669','#f3cc87','#a2c9e8'],
+        holes:24, radius:1.64, grain:.32, light:0, fuzz:.8,
+        paper:['#e5ecf3','#fffef9','#fffcf5','#fffbf4','#f1e8ed'],
+        blank:['#fffefb','#f3f5f7','#d5e2ed'],
     },
     wood: {
         name:'木口木刻', label:'END GRAIN', ink:'#3c392b', rim:'#372c20', edge:'#fff1c4',
@@ -94,7 +94,7 @@ const sprig = '<path d="M0 0Q10 -17 16 -15Q17 -10 0 0Q10 17 16 15Q17 10 0 0" fil
 function insignia(finish) {
     switch(finish) {
     case 'emboss': return ring(6,line('currentColor','M0 0Q-9 -7 0 -16Q9 -7 0 0',1.5))+dot(0,0,3,'currentColor');
-    case 'vellum': return line('currentColor','M-17 0L0 -13L17 0L0 12ZM0 -13V12M-17 0H17',1.6);
+    case 'watercolor': return line('currentColor','M-18 -3L0 4L18 -4L11 8H-10ZM-13 -1L-1 -10L13 -2M-1 -10L0 4M-10 8L0 4L11 8',1.65);
     case 'wood': return repeat(5,i=>at(0,0,line('currentColor','M-16 1Q-14 -19 1 -16C22 -14 19 19 1 16Q-16 14 -16 1Z',2),1-i*.19,i*29));
     case 'screen': return bloom;
     case 'gold': return ring(8,line(gilt,'M0 -2C-15 -18 0 -22 2 -10Q3 -6 0 -2Z',1.65))+dot(0,0,3,gilt);
@@ -106,7 +106,7 @@ function insignia(finish) {
 function band(finish) {
     switch(finish) {
     case 'emboss': return repeat(4,i=>at(11+i*22,0,insignia('emboss'),.42));
-    case 'vellum': return repeat(3,i=>at(i*30,0,line('#227896','M0 0L7 -5L15 0L22 -5L30 0',1.4)+line('#bf5744','M0 5L7 0L15 5L22 0L30 5',1)));
+    case 'watercolor': return repeat(3,i=>at(i*30,0,line('#7096bf','M0 -2q7.5 -6 15 0t15 0',1.5)+line('#b7a6cb','M0 3q7.5 -6 15 0t15 0',1)));
     case 'wood': return repeat(18,i=>line('currentColor',`M${i*5} 5l4 -${8+2*Math.sin(i)}`,2.4));
     case 'screen': return repeat(6,i=>line(i%2?'#cb4631':'#196168',`M${i*15} 4l6 -8`,5));
     case 'gold': return line('#b37b27','M0 0H90',.9)+repeat(5,i=>at(i*17+3,0,sprig,.45));

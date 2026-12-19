@@ -403,3 +403,49 @@ export function createLayout(settings, changed) {
         },
     };
 }
+
+export function clearZeroBlur(enabled) {
+    // 1.19.1 的强度 0 仍会生成三个覆盖整栏的滤镜层。只标记实际为零的面板，
+    // 不改酒馆设置、主题变量或内联样式。换栏、关猫、改花色时撤下标记。
+    const panels = new Set();
+    // 同权重的用户 CSS 在这条规则之后生效。酒馆没有这两个样式入口时不接管。
+    const clearStyle = document.createElement('style');
+    clearStyle.textContent = '#chat:where([data-study-clear]),#send_form:where([data-study-clear]),' +
+        '#top-bar:where([data-study-clear]){-webkit-backdrop-filter:none;backdrop-filter:none}';
+    const restoreBlur = new MutationObserver(() => {
+        if (document.documentElement.style.getPropertyValue('--blurStrength').trim() !== '0') syncPanels();
+    });
+    function syncPanels() {
+        const mark = 'data-study-clear';
+        const active = enabled() &&
+            document.documentElement.style.getPropertyValue('--blurStrength').trim() === '0';
+        for (const node of panels) {
+            if (active && node.isConnected && document.getElementById(node.id) === node) continue;
+            node.removeAttribute(mark);
+            panels.delete(node);
+        }
+        const fresh = ['chat', 'send_form', 'top-bar'].map(id => document.getElementById(id))
+            .filter(node => node && !panels.has(node));
+        for (const node of fresh) node.removeAttribute(mark);
+        if (!active) {
+            restoreBlur.disconnect();
+            clearStyle.remove();
+            return;
+        }
+        if (!clearStyle.isConnected) {
+            const custom = document.head.querySelector('link[href*="css/user.css"],#custom-style');
+            if (!custom) return;
+            custom.before(clearStyle);
+            restoreBlur.observe(document.documentElement, {attributes:true, attributeFilter:['style']});
+        }
+        const empty = fresh.filter(node => {
+            const css = getComputedStyle(node);
+            return (css.backdropFilter || css.webkitBackdropFilter) === 'blur(0px)';
+        });
+        for (const node of empty) {
+            panels.add(node);
+            node.setAttribute(mark, '');
+        }
+    }
+    return syncPanels;
+}
