@@ -1,11 +1,13 @@
 import { probe } from './link.js';
+import { scanPaint } from './paint.js';
+import { suppressEffects } from './css-control.js';
 import { startTiming, measured, measure, ownCallback } from './timing.js';
 import { attachTrace, detachTrace, armTrace } from './trace.js';
 import { switches, browserUA, liveWindow, trial } from './frames.js';
 import { meter, showReport } from './display.js';
 
 // 离线小样和不提供 getExtensionManifest 的旧宿主用这一版。测试与发布清单校对。
-export const release = '0.3.3';
+export const release = '0.3.4';
 function snapshot(settings) {
     let current;
     try { current = probe.version?.(); } catch { /* 旧版宿主没有可用的清单接口。 */ }
@@ -23,12 +25,13 @@ export function addProbe(panel, settings) {
     holder.className = 'pet-group pet-check';
     holder.innerHTML = `<label class="checkbox_label"><input type="checkbox" class="probe-enable" autocomplete="off">卡顿小检查</label>
         <div class="probe-body" hidden>
-            <small>先保持下面四项都关，再任选一项重测。角落显示整页帧率，关掉小检查就恢复原状。</small>
+            <small>先保持对照都关，再任选一项重测。角落显示整页帧率，关掉小检查就恢复原状。</small>
             <fieldset>
                 <legend>临时对照</legend>
                 ${Object.entries(switches).map(([key,title])=>
                     '<label class="checkbox_label"><input type="checkbox" autocomplete="off" data-option="'+key+'">'+title+'</label>').join('')}
             </fieldset>
+            <small>开测前自动检查页面样式。末项只在本轮关闭 CSS 动画、过渡和所有滤镜，结束自动恢复。视频和动图仍会播放。</small>
             <fieldset class="probe-mode">
                 <legend>录制方式</legend>
                 <label class="checkbox_label"><input type="checkbox" autocomplete="off" class="probe-quiet">不显示角标，只记录</label>
@@ -54,6 +57,7 @@ export function addProbe(panel, settings) {
     const pet = document.getElementById('little-study-pet');
     const boxes = [...options.querySelectorAll('input')];
     let hud, window10, frame, prior, nextUpdate, lastDrawing, changed = 0, run, report;
+    let prep, restore, deadline;
 
     function resetLive() {
         window10 = liveWindow();
@@ -67,23 +71,32 @@ export function addProbe(panel, settings) {
         resetLive();
     }
     function formState() {
-        modes.disabled = options.disabled = !!run;
-        last.hidden = !report || !!run;
-        start.textContent = run ? '停止检查' : '开始测 20 秒';
+        modes.disabled = options.disabled = !!(prep || run);
+        last.hidden = !report || !!(prep || run);
+        start.textContent = prep ? '取消准备' : run ? '停止检查' : '开始测 20 秒';
     }
     function end(reason, save = true) {
         const trial = run;
         run = null;
+        if (prep) {
+            clearTimeout(prep.delay);
+            cancelAnimationFrame(prep.frame);
+            prep = null;
+        }
+        clearTimeout(deadline);
+        trial?.timing.stop();
+        // 在关册、生成报告之前先还原，后续任一步失败也不能留下覆盖样式。
+        restore?.();
+        restore = null;
         detachTrace();
         if (trial) {
-            const elapsed = performance.now()-trial.began;
-            trial.timing.stop();
+            const elapsed = trial.last - trial.began;
             trial.album?.close();
             if (save) report = trial.log.report(trial.info,elapsed,reason);
         }
         formState();
         nextUpdate = 0;
-        if (save && report && !document.hidden) showReport(report);
+        if (trial && save && report && !document.hidden) showReport(report);
     }
     function guide() {
         if (!run) return '';
@@ -147,7 +160,11 @@ export function addProbe(panel, settings) {
         const now = performance.now();
         // 在当前采样逻辑之前切分，一帧只结算一次。检查自己的工作算到下一帧，单独列出。
         const work = run?.timing.take();
-        collect(now,work);
+        try { collect(now,work); }
+        catch (error) {
+            if (!run && !prep) throw error;
+            end('前台·检查中断');
+        }
     }
     const collect = measured('probe', (now,work) => {
         if (prior !== null && now > prior) {
@@ -160,35 +177,40 @@ export function addProbe(panel, settings) {
         }
         changed = 0;
         prior = now;
-        if (run) advance(now);
+        if (run) {
+            run.last = now;
+            advance(now);
+        }
         if (hud && now >= nextUpdate) {
-            const prompt = run ? guide()+' · '+Math.ceil(20-(now-run.began)/1000)+'s' : '';
+            const prompt = run ? guide()+' · '+Math.ceil(20-(now-run.began)/1000)+'s' : prep ? '正在检查页面样式…' : '';
             hud.show(window10.read(now),prompt);
             nextUpdate = now+1000;
         }
         if (hud || run) frame = requestAnimationFrame(tick);
     });
     ownCallback(tick);
-    function visibility() {
+    function leave() {
         cancelAnimationFrame(frame);
         resetLive();
-        if (document.hidden) {
-            detachTrace();
-            if (run) {
-                interrupted = true;
-                end('前台→后台·中断');
-            }
-        } else {
-            if (report && !document.getElementById('little-study-probe-result') && interrupted)
-                showReport(report);
-            interrupted = false;
-            frame = requestAnimationFrame(tick);
-        }
+        if (run || prep) {
+            interrupted = !!run;
+            end('前台→后台·中断');
+        } else detachTrace();
+    }
+    function visibility() {
+        if (document.hidden) return leave();
+        cancelAnimationFrame(frame);
+        resetLive();
+        if (report && !document.getElementById('little-study-probe-result') && interrupted)
+            showReport(report);
+        interrupted = false;
+        if (hud) frame = requestAnimationFrame(tick);
     }
     let interrupted = false;
     function disable() {
         cancelAnimationFrame(frame);
         document.removeEventListener('visibilitychange',visibility);
+        window.removeEventListener('pagehide',leave);
         end('',false);
         hud?.remove();
         hud = probe.draw = probe.layer = null;
@@ -245,12 +267,13 @@ export function addProbe(panel, settings) {
             }
         };
         document.addEventListener('visibilitychange',visibility);
+        window.addEventListener('pagehide',leave);
         if (!probe.early) holder.scrollIntoView({block:'nearest'});
     };
     for (const box of boxes) box.onchange = flags;
     last.onclick = () => showReport(report);
     start.onclick = () => {
-        if (run) return end('前台·手动停止');
+        if (prep || run) return end('前台·手动停止');
         if (settings.skin !== 'ragdoll' || pet.hidden) {
             status.textContent = '请先显示布偶猫，再开始检查。';
             return;
@@ -262,16 +285,48 @@ export function addProbe(panel, settings) {
         const info = snapshot(settings);
         info.silent = silent.checked;
         if (trace.checked) info.trace = attachTrace(probe.root);
-        const began = performance.now();
-        // 不把点击开始之前的等待算进第一段。
-        prior = began;
-        changed = 0;
-        const timing = startTiming(undefined, !!info.trace);
-        run = {info, began, log:trial(), timing, stage:0, turns:0, walk:measure('cat', probe.walk)};
+        // 先等酒馆收起抽屉，再取快照。扫描、应用对照和首轮重绘均不占用 20 秒。
+        prep = {delay:setTimeout(ownCallback(()=>prepare(info)),550)};
         nextUpdate = 0;
         formState();
-        if (!hud) frame = requestAnimationFrame(tick);
+        deadline = setTimeout(ownCallback(()=>end('前台·检查超时')),35000);
     };
+    function prepare(info) {
+        if (!prep || document.hidden) return leave();
+        const paint = info.paint = {};
+        try {
+            const {stats,roots} = scanPaint();
+            paint.base = stats;
+            if (info.flags.cssOff) {
+                restore = suppressEffects(roots);
+                paint.missed = restore.missed;
+                paint.after = scanPaint().stats;
+            }
+        } catch {
+            restore?.();
+            restore = null;
+            paint.failed = true;
+        }
+        // 等待两次刷新，让样式变化引发的布局通知先送达，再重新起表。
+        prep.frame = requestAnimationFrame(ownCallback(()=>{
+            if (prep) prep.frame = requestAnimationFrame(ownCallback(()=>begin(info)));
+        }));
+    }
+    function begin(info) {
+        if (!prep || document.hidden) return leave();
+        prep = null;
+        resetLive();
+        const began = prior = performance.now();
+        const timing = startTiming(undefined, !!info.trace);
+        run = {info, began, last:began, log:trial(), timing, stage:0, turns:0};
+        try {
+            run.walk = measure('cat', probe.walk);
+            formState();
+            if (!hud) frame = requestAnimationFrame(tick);
+        } catch {
+            end('前台·检查中断');
+        }
+    }
     if (probe.early) {
         trace.checked = enable.checked = true;
         trace.onchange();

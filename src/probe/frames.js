@@ -1,4 +1,5 @@
 import { busyReport, sourceReport } from './busy.js';
+import { paintReport } from './paint.js';
 
 // 猫动作只接受这里列出的名称。不要收集 DOM 文本、事件目标、指针轨迹或统计快照。
 const names = {
@@ -16,11 +17,12 @@ const names = {
 export function actionName(key) {
     return Object.hasOwn(names, key) ? names[key] : '其他';
 }
-export const switches = {fps30:'猫猫降到 30 帧', snap:'关掉补间只换原画', pause:'暂停猫猫', plain:'邮票特效全关'};
+export const switches = {fps30:'猫猫降到 30 帧', snap:'关掉补间只换原画', pause:'暂停猫猫', plain:'邮票特效全关',
+    cssOff:'临时关掉页面上所有 CSS 动画和模糊'};
 const kinds = ['未换画','换原画','换补间'];
 const segments = ['走动','开册和翻页','镭射'];
 
-// 显示器每 1/4 秒才汇总一次，帧循环只入队。以帧结束时刻判断是否落在最近 10 秒。
+// 角标常态每秒汇总一次，帧循环只入队。以帧结束时刻判断是否落在最近 10 秒。
 export function liveWindow() {
     const queue = [];
     return {
@@ -125,7 +127,8 @@ export function trial() {
                 const detail = [...slowActions].map(([name,counts])=>name+' '+counts.join('/'));
                 lines.push('长帧（未换/原/补）'+detail.join('　'));
             }
-            lines.push(...busyReport(longFrames), ...sourceReport(longFrames,info.trace), 'UA '+info.ua);
+            lines.push(...busyReport(longFrames), ...sourceReport(longFrames,info.trace),
+                ...paintReport(info.paint), 'UA '+info.ua);
             return lines.join('\n');
         },
     };
