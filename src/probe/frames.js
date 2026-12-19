@@ -95,7 +95,8 @@ export function trial() {
             put(parts[stage],dt,action,kind);
             // 在不重复的三段里，保留每种动作在哪类画面上卡过，避免只看最长的孤例。
             if (dt > 50) {
-                longFrames.push({now,dt,stage:segments[stage],before:stage===0,work});
+                const label = stage===0 && action==='paused' ? '开册前' : segments[stage];
+                longFrames.push({now,dt,stage:label,before:stage===0,work});
                 const name = actionName(action);
                 if (!slowActions.has(name)) slowActions.set(name,[0,0,0]);
                 slowActions.get(name)[kind]++;
@@ -111,18 +112,22 @@ export function trial() {
             const options = Object.keys(switches).filter(k=>info.flags[k]).map(k=>switches[k]);
             if (info.reduced) options.push('系统减少动态');
             const seconds = Math.round(elapsed/100)/10;
+            const duration = info.quick ? '6 秒快测'+(seconds===6 ? '' : '（实测 '+seconds+' 秒）') : seconds+' 秒';
             const autoDrag = info.flags.plain || info.reduced ? '自动对照（无扫光）' : '自动扫光';
             const lines = [
-                '卡顿小检查 · '+info.version+' · '+seconds+' 秒 · '+reason,
+                '卡顿小检查 · '+info.version+' · '+duration+' · '+reason,
                 '屏幕 '+info.screen+' · 视口 '+info.view+' · DPR '+info.dpr+
                     (info.silent ? ' · 无角标' : ' · 角标 1 Hz'),
                 '布偶 '+info.scale+'% · 闲时'+info.idle+' · '+(options.join('、')||'无对照开关'),
                 'P50/P95/最长(ms)　>50/总帧　最慢帧动作·换画　原画/补间次数',
+            ];
+            if (info.quick) lines.push(line('开册前',parts[0]));
+            else lines.push(
                 ...parts.map((part,i)=>line(segments[i],part)),
                 '操作窗口（翻页 '+turns+' 次，手动 '+(turns-autoTurns)+'，自动 '+autoTurns+'）'+
                     (dragged ? '手拖' : '')+(swept ? (dragged ? '＋' : '')+autoDrag : ''),
                 line('开册',active.open),line('翻页',active.turn),line('拖动',active.drag),
-            ];
+            );
             if (slowActions.size) {
                 const detail = [...slowActions].map(([name,counts])=>name+' '+counts.join('/'));
                 lines.push('长帧（未换/原/补）'+detail.join('　'));

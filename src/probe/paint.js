@@ -1,3 +1,5 @@
+import { pageStructure, structureReport } from './structure.js';
+
 // 只在小检查计时前取样。矩形用 CSS 像素，样式值和节点均不进入结果。
 function clip(a,b) {
     const left = Math.max(a.left,b.left), right = Math.min(a.right,b.right);
@@ -96,7 +98,7 @@ function pseudoRect(css, rect, viewport) {
     return clip({left,top,right:left+w,bottom:top+h},viewport);
 }
 
-export function scanPaint(doc=document) {
+export function scanPaint(doc=document, attribution) {
     const win=doc.defaultView, view=win.visualViewport;
     const width=view?.width || win.innerWidth, height=view?.height || win.innerHeight;
     const left=view?.offsetLeft || 0, top=view?.offsetTop || 0;
@@ -111,14 +113,21 @@ export function scanPaint(doc=document) {
             if (el.localName==='video') videos++;
         }
     }
+    let structure;
+    if (attribution) {
+        try { structure=pageStructure(roots,attribution); }
+        catch { /* 结构标记不可用时保留原来的样式统计和对照。 */ }
+    }
     const {animations, transitions, moving}=cssMotion(roots,win);
     const back=[], front=[], layers=[];
     const media={videos,video:0,gif:0,webp:0,unknown:0};
     let zero=0, pseudo=0;
-    function inspect(css, rect, tag, animated, generated) {
+    function inspect(el, css, rect, tag, animated, generated) {
         if (!rect || css.visibility==='hidden' || css.visibility==='collapse' || +css.opacity===0) return;
         const bg=backdrop(css), fg=css.filter;
         const hasBack=effect(bg), hasFront=effect(fg);
+        const size=(rect.right-rect.left)*(rect.bottom-rect.top);
+        structure?.visible(el,css,size/area,hasFront,hasBack,generated,animated);
         if (hasBack) back.push(rect);
         if (hasFront) front.push(rect);
         if (hasBack || hasFront) {
@@ -130,7 +139,6 @@ export function scanPaint(doc=document) {
         if (image) media[image]++;
         const hint=layerHint(css,tag,animated,hasBack,hasFront);
         if (hint) {
-            const size=(rect.right-rect.left)*(rect.bottom-rect.top);
             if (layers.length<4 || size>layers[3].size) {
                 layers.push({hint,size});
                 layers.sort((a,b)=>b.size-a.size);
@@ -148,15 +156,15 @@ export function scanPaint(doc=document) {
         const box=el.getBoundingClientRect();
         const frame=css.position==='fixed' ? viewport : bounds;
         const rect=clip(box,frame);
-        inspect(css,rect,tag,moving.has(el),false);
-        if (tag==='dialog' && el.open) inspect(win.getComputedStyle(el,'::backdrop'),viewport,'',false,true);
+        inspect(el,css,rect,tag,moving.has(el),false);
+        if (tag==='dialog' && el.open) inspect(el,win.getComputedStyle(el,'::backdrop'),viewport,'',false,true);
         if (rect || el===doc.body || el===doc.documentElement) {
             for (const pseudo of ['::before','::after']) {
                 const style=win.getComputedStyle(el,pseudo);
                 // 不读取 content，即使其中嵌有用户自定义的字符串。
                 if (style.display!=='none' && (effect(backdrop(style)) || effect(style.filter) ||
                         effect(style.backgroundImage) || effect(style.transform) || style.position==='fixed'))
-                    inspect(style,pseudoRect(style,rect,viewport),'',false,true);
+                    inspect(el,style,pseudoRect(style,rect,viewport),'',false,true);
             }
         }
         if (css.contentVisibility==='hidden') continue;
@@ -178,6 +186,7 @@ export function scanPaint(doc=document) {
     const group=rects=>({count:rects.length, percent:percent(coverage(rects)/area)});
     const stats={animations,transitions,back:group(back),front:group(front),zero,pseudo,media,
         layers:layers.map(({hint,size})=>({hint,percent:percent(size/area)}))};
+    if (attribution) stats.structure = structure?.summary() || {failed:true};
     return {roots,stats};
 }
 
@@ -195,6 +204,7 @@ export function paintReport(paint) {
         'video 可见/全部 '+media.video+'/'+media.videos+'，疑似动图背景 GIF/APNG '+media.gif+'，WebP/AVIF '+media.webp+'，格式未知 '+media.unknown,
         '合成层候选（估计占屏）'+(base.layers.map(layer=>layer.hint+' '+layer.percent+'%').join('　') || '无'),
     ];
+    lines.push(...structureReport(base.structure));
     if (after) lines.push('临时关闭后　'+motion(after)+'，背景滤镜 '+filters(after.back)+'，普通滤镜 '+filters(after.front));
     if (paint.failed) lines.push('对照未能完成，已恢复原样');
     if (missed) lines.push('有 '+missed+' 个样式范围未能应用对照');

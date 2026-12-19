@@ -1,5 +1,13 @@
 import { isLocal, externalCallback, eventSpan, measure, ownCallback } from './timing.js';
 import { watchEvents } from './events.js';
+import { watchInsertions } from './insertions.js';
+
+// 脚本和样式表共用同一条目录白名单。参数、控制字符及编码后的路径分隔符都不能进入报告。
+export function extensionName(directory) {
+    let name;
+    try { name = decodeURIComponent(directory); } catch { return null; }
+    return /^[\p{L}\p{M}\p{N} _@.+()-]{1,80}$/u.test(name) && !/^\.{1,2}$/.test(name) ? name : null;
+}
 
 // WebKit 的 fn@url 和 Chromium 的 at fn (url) 都只取脚本路径。原栈不缓存、不进报告。
 // 回调的归属以注册位置为准。优先用最近的酒馆或扩展文件，不能识别的留在「未归属」。
@@ -10,16 +18,13 @@ export function owner(stack, root = '') {
         if (!url) continue;
         const path = url.split(/[?#]/,1)[0].replace(/:\d+(?::\d+)?$/, '').replace(/^[^:]+:\/\/[^/]*/, '');
         if (root && path.startsWith(root)) {
-            if (/^src\/probe\/(?:trace|timing|events)\.js$/.test(path.slice(root.length))) continue;
+            if (/^src\/probe\/(?:trace|timing|events|insertions)\.js$/.test(path.slice(root.length))) continue;
             return null;
         }
         const match = path.match(/^\/scripts\/extensions\/(third-party\/)?([^/]+)\/.+\.(?:[cm]?js|ts)$/i);
         if (match) {
-            let name;
-            try { name = decodeURIComponent(match[2]); } catch { continue; }
-            // 仅接受普通目录名。URL、参数、控制字符、双向控制符与路径分隔符一律不透传。
-            if (!/^[\p{L}\p{M}\p{N} _@.+()-]{1,80}$/u.test(name) || /^\.{1,2}$/.test(name)) return '@?';
-            return (match[1] ? '@+' : '@-')+name;
+            const name = extensionName(match[2]);
+            return name ? (match[1] ? '@+' : '@-')+name : '@?';
         }
         if (/^\/(?:script\.js|(?:scripts|tauri)\/.+\.[cm]?js)$/i.test(path)) return '@st';
     }
@@ -93,9 +98,17 @@ export function watchPage(env, root) {
 }
 
 // 只在用户主动开启后接入。设置页被关掉、忘了按开始时也有时间上限。
-let watcher, timer;
+let watcher, timer, insertions;
+export function finishInsertions() {
+    // 快照只用弱引用。正式采样前撤回 DOM 包装，避免把取栈时间计入扩展耗时。
+    const sample = insertions;
+    insertions = null;
+    sample?.stop();
+    return {owners:sample?.owners, existing:sample?.existing, root:watcher?.root};
+}
 export function detachTrace() {
     clearTimeout(timer);
+    finishInsertions();
     watcher?.stop();
     watcher = null;
 }
@@ -103,6 +116,13 @@ export function attachTrace(root, early = false) {
     if (!watcher) {
         watcher = watchPage(window,root);
         watcher.early = early;
+        watcher.root = root;
+        try {
+            insertions = watchInsertions(window, () => {
+                const who = owner(new Error().stack,root);
+                return who?.startsWith('@+') ? who.slice(2) : null;
+            });
+        } catch { /* 宿主限制接入时仍可查已加载扩展的结构标记。 */ }
     }
     clearTimeout(timer);
     timer = setTimeout(ownCallback(detachTrace), 90000);

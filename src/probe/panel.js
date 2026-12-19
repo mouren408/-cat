@@ -2,12 +2,12 @@ import { probe } from './link.js';
 import { scanPaint } from './paint.js';
 import { suppressEffects } from './css-control.js';
 import { startTiming, measured, measure, ownCallback } from './timing.js';
-import { attachTrace, detachTrace, armTrace } from './trace.js';
+import { attachTrace, detachTrace, armTrace, finishInsertions } from './trace.js';
 import { switches, browserUA, liveWindow, trial } from './frames.js';
 import { meter, showReport } from './display.js';
 
 // 离线小样和不提供 getExtensionManifest 的旧宿主用这一版。测试与发布清单校对。
-export const release = '0.3.4';
+export const release = '0.3.5';
 function snapshot(settings) {
     let current;
     try { current = probe.version?.(); } catch { /* 旧版宿主没有可用的清单接口。 */ }
@@ -36,21 +36,23 @@ export function addProbe(panel, settings) {
                 <legend>录制方式</legend>
                 <label class="checkbox_label"><input type="checkbox" autocomplete="off" class="probe-quiet">不显示角标，只记录</label>
                 <label class="checkbox_label"><input type="checkbox" autocomplete="off" class="probe-trace">追查其他扩展</label>
-                <small>追查会临时计时本页新注册的回调，报告列出耗时靠前的扩展文件夹名。不读取事件内容。测完自动撤回。</small>
+                <small>追查会临时记录新回调的耗时和页面结构计数，列出扩展文件夹名。不读事件内容和页面文字。测完自动撤回。</small>
                 <div hidden class="probe-early">
                     <label class="checkbox_label"><input type="checkbox" autocomplete="off">下次刷新提前接入一次</label>
                     <small>漏掉早启动的扩展时才用。勾选后刷新本页，90 秒内开始检查。只留一个一次性开关。</small>
                 </div>
             </fieldset>
-            <small>开册后点两次下方翻页按钮，再在彩色票面上来回慢拖。没点到会自动补测，不影响收藏。</small>
+            <small>排查其他扩展时用快测。只测开册前 6 秒，临时暂停猫猫、隐藏角标，不打开邮票册，结束自动恢复。</small>
+            <button type="button" class="probe-quick">只测 6 秒</button>
+            <small>完整检查会自动开册。点两次下方翻页按钮，再在彩色票面上来回慢拖。没点到会自动补测，不影响收藏。</small>
             <button type="button" class="probe-start">开始测 20 秒</button>
             <button type="button" class="probe-last" hidden>查看上次报告</button>
-            <small role="status">报告含性能、猫动作、设置和设备信息（含 UA）。追查时还列出扩展文件夹名。不读聊天或输入，不自动发送。</small>
+            <small role="status">报告含性能、猫动作、设置和设备信息（含 UA）。追查时还列出扩展文件夹名和页面结构计数。不读聊天或输入，不自动发送。</small>
         </div>`;
     panel.querySelector('.inline-drawer-content').append(holder);
     const $ = selector => holder.querySelector(selector);
     const enable = $('.probe-enable'), body = $('.probe-body'), options = $('fieldset'),
-        start = $('.probe-start'), last = $('.probe-last'), status = $('[role=status]');
+        start = $('.probe-start'), quick = $('.probe-quick'), last = $('.probe-last'), status = $('[role=status]');
     const modes = $('.probe-mode'), silent = $('.probe-quiet'), trace = $('.probe-trace'),
         early = $('.probe-early'), once = $('.probe-early input');
     const disclaimer = status.textContent;
@@ -71,12 +73,18 @@ export function addProbe(panel, settings) {
         resetLive();
     }
     function formState() {
-        modes.disabled = options.disabled = !!(prep || run);
-        last.hidden = !report || !!(prep || run);
-        start.textContent = prep ? '取消准备' : run ? '停止检查' : '开始测 20 秒';
+        const active = prep || run;
+        modes.disabled = options.disabled = !!active;
+        last.hidden = !report || !!active;
+        const stop = prep ? '取消准备' : '停止检查';
+        start.disabled = !!active?.info.quick;
+        quick.disabled = !!active && !active.info.quick;
+        start.textContent = active && !start.disabled ? stop : '开始测 20 秒';
+        quick.textContent = active && !quick.disabled ? stop : '只测 6 秒';
     }
     function end(reason, save = true) {
         const trial = run;
+        const wasQuick = (prep || run)?.info.quick;
         run = null;
         if (prep) {
             clearTimeout(prep.delay);
@@ -89,6 +97,10 @@ export function addProbe(panel, settings) {
         restore?.();
         restore = null;
         detachTrace();
+        if (wasQuick && enable.checked) {
+            flags();
+            updateMeter();
+        }
         if (trial) {
             const elapsed = trial.last - trial.began;
             trial.album?.close();
@@ -110,6 +122,10 @@ export function addProbe(panel, settings) {
     }
     function advance(now) {
         const elapsed = now-run.began;
+        if (run.info.quick) {
+            if (elapsed >= 6000) end('前台');
+            return;
+        }
         if (elapsed >= 20000) return end('前台');
         if (elapsed >= 6000 && run.stage === 0) {
             run.stage = 1;
@@ -156,6 +172,7 @@ export function addProbe(panel, settings) {
         }
     }
     function tick() {
+        frame = null;
         if (!enable.checked || document.hidden || (!hud && !run)) return;
         const now = performance.now();
         // 在当前采样逻辑之前切分，一帧只结算一次。检查自己的工作算到下一帧，单独列出。
@@ -186,7 +203,8 @@ export function addProbe(panel, settings) {
             hud.show(window10.read(now),prompt);
             nextUpdate = now+1000;
         }
-        if (hud || run) frame = requestAnimationFrame(tick);
+        // 快测结束时恢复角标可能已经约好了下一帧。
+        if ((hud || run) && frame == null) frame = requestAnimationFrame(tick);
     });
     ownCallback(tick);
     function leave() {
@@ -231,13 +249,13 @@ export function addProbe(panel, settings) {
         hud = probe.layer = null;
         resetLive();
         // 静默模式连角标节点都不创建。也不做 10 秒窗口汇总或读猫的位置。
-        if (silent.checked) return;
+        if (silent.checked || prep?.info.quick || run?.info.quick) return;
         // 只在启用时取一次当前坐标。歇着时可能很久不会换图。
         const box = pet.shadowRoot.querySelector('button')?.getBoundingClientRect();
         hud = meter();
         if (box?.width) hud.avoid({x:box.left+box.width/2,y:box.bottom},box.width);
         probe.layer = hud.layer;
-        tick();
+        if (!document.hidden) frame = requestAnimationFrame(tick);
     }
     silent.onchange = updateMeter;
     trace.onchange = () => {
@@ -272,7 +290,9 @@ export function addProbe(panel, settings) {
     };
     for (const box of boxes) box.onchange = flags;
     last.onclick = () => showReport(report);
-    start.onclick = () => {
+    start.onclick = () => startCheck(false);
+    quick.onclick = () => startCheck(true);
+    function startCheck(short) {
         if (prep || run) return end('前台·手动停止');
         if (settings.skin !== 'ragdoll' || pet.hidden) {
             status.textContent = '请先显示布偶猫，再开始检查。';
@@ -283,19 +303,26 @@ export function addProbe(panel, settings) {
         panel.closest('#rm_extensions_block.openDrawer')?.parentElement
             .querySelector('.drawer-toggle .drawer-icon')?.click();
         const info = snapshot(settings);
-        info.silent = silent.checked;
+        info.quick = short;
+        info.silent = short || silent.checked;
         if (trace.checked) info.trace = attachTrace(probe.root);
-        // 先等酒馆收起抽屉，再取快照。扫描、应用对照和首轮重绘均不占用 20 秒。
-        prep = {delay:setTimeout(ownCallback(()=>prepare(info)),550)};
+        // 先等酒馆收起抽屉，再取快照。扫描、应用对照和首轮重绘均不占用测量时间。
+        prep = {info, delay:setTimeout(ownCallback(()=>prepare(info)),550)};
+        if (short) {
+            // 不改用户勾选的开关，结束时直接从原设置还原实际播放和角标。
+            info.flags.pause = probe.flags.pause = true;
+            probe.catChanged?.();
+            updateMeter();
+        }
         nextUpdate = 0;
         formState();
         deadline = setTimeout(ownCallback(()=>end('前台·检查超时')),35000);
-    };
+    }
     function prepare(info) {
         if (!prep || document.hidden) return leave();
         const paint = info.paint = {};
         try {
-            const {stats,roots} = scanPaint();
+            const {stats,roots} = scanPaint(document, info.trace && finishInsertions());
             paint.base = stats;
             if (info.flags.cssOff) {
                 restore = suppressEffects(roots);
@@ -320,7 +347,7 @@ export function addProbe(panel, settings) {
         const timing = startTiming(undefined, !!info.trace);
         run = {info, began, last:began, log:trial(), timing, stage:0, turns:0};
         try {
-            run.walk = measure('cat', probe.walk);
+            if (!info.quick) run.walk = measure('cat', probe.walk);
             formState();
             if (!hud) frame = requestAnimationFrame(tick);
         } catch {

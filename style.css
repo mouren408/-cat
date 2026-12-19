@@ -140,6 +140,7 @@
     border:1px solid #a1908f77; border-radius:12px;
 }
 #little-study-pet-settings .probe-body legend { font-size:.85em; padding:0 .3em; }
-#little-study-pet-settings .probe-start {
+#little-study-pet-settings .probe-start,
+#little-study-pet-settings .probe-quick {
     background-color:#ed985b33; border-color:#e2966180; font-weight:600;
 }
