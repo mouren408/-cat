@@ -53,3 +53,17 @@ export function chooseAccent(pose, last, canYawn) {
     let draw = Math.random() * choices.reduce((sum, key) => sum + weights[key], 0);
     return choices.find(key => (draw -= weights[key]) < 0) || choices[0];
 }
+
+// 同一段共用一个基础速度，动作中间快一点、收尾慢一点。只约下一拍，
+// 重排或跟随光标不重抽。舔两下时第二下短些，不放下爪子再突然抬起。
+export function phrasing(base, name, random = Math.random) {
+    const tempo = 0.86 + 0.3 * random();
+    const steps = accents[base][name].map(([pose, ms], i, all) => {
+        const release = i > 0 && i === all.length - 1;
+        const hold = ms * tempo * ((release ? 1.03 : 0.93) + 0.14 * random());
+        return [pose, Math.round(hold)];
+    });
+    if (name === 'lick' && random() < 0.38)
+        steps.splice(3, 0, ['sitLick', Math.round(260 * tempo)], ['sitCup', Math.round(310 * tempo)]);
+    return { steps, tempo };
+}

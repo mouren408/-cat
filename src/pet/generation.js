@@ -1,5 +1,7 @@
 import { outputTokens } from '../data/counts.js';
+import { waitForReply } from '../data/completion.js';
 import { store } from '../data/store.js';
+import { lastMessage } from './messages.js';
 
 // 只用酒馆给的计数和事件里的长度信息，不读取聊天正文或输入框。
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
@@ -12,7 +14,7 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
         manual = false,
         sentId = null,
         job;
-    let guard, ending, lastProgress;
+    let guard, cancelEnd, lastProgress;
 
     function account({ type, new: amount, quality }) {
         if (type !== 'prompt:counted') return;
@@ -30,7 +32,8 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
     function finish(failed) {
         if (!job) return;
         clearTimeout(guard);
-        clearTimeout(ending);
+        cancelEnd?.();
+        cancelEnd = null;
         job.failed = failed;
         job.done = true;
         job = null;
@@ -53,9 +56,12 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
         }
         guard = setTimeout(check, 30000);
     }
-    const lastAI = () => document.querySelector('#chat .mes.last_mes[is_user="false"]:not([is_system="true"])');
+    const lastRow = user => {
+        const last = lastMessage(document.querySelector('#chat'));
+        return last?.matches('.last_mes[is_user="' + user + '"]:not([is_system="true"])') ? last : null;
+    };
     bus.on(e.MESSAGE_SWIPED, (id) => {
-        const last = lastAI();
+        const last = lastRow(false);
         candidate = !last || last.getAttribute('mesid') === String(id) ? String(id) : null;
     });
     bus.on(e.GENERATION_STARTED, (type, options, dryRun) => {
@@ -63,10 +69,11 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
         manual = type === 'normal' && !options?.automatic_trigger;
         const id = candidate;
         candidate = null;
+        const last = type === 'swipe' && lastRow(false);
         if (
             type === 'swipe' &&
             id !== null &&
-            (!lastAI() || lastAI().getAttribute('mesid') === id) &&
+            (!last || last.getAttribute('mesid') === id) &&
             context().onlineStatus !== 'no_connection'
         )
             start('dice');
@@ -78,7 +85,7 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
     bus.on(e.USER_MESSAGE_RENDERED, (id) => {
         if (sentId !== String(id)) return;
         sentId = null;
-        const last = document.querySelector('#chat .mes.last_mes[is_user="true"]:not([is_system="true"])');
+        const last = lastRow(true);
         if (!last || last.getAttribute('mesid') === String(id)) start('send');
     });
     store.subscribe(account);
@@ -95,8 +102,11 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
     });
     bus.on(e.MESSAGE_RECEIVED, (id, type) => {
         if (!job || type === 'first_message' || type === 'impersonate') return;
-        if (context().streamingProcessor?.isStopped) return finish(true);
         const ctx = context();
+        if (ctx.streamingProcessor?.isStopped) return finish(true);
+        // 解锁即重抽时，前一楼的回调可能在下一包出字途中才返回。
+        if (ctx.streamingProcessor?.isFinished === false) return;
+        if (ctx.streamingProcessor?.type === 'normal' && job.kind === 'dice' && type === 'normal') return;
         const count = outputTokens(
             ctx.chat?.[id],
             null,
@@ -110,13 +120,11 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
     bus.on(e.GENERATION_STOPPED, () => finish(true));
     bus.on(e.GENERATION_ENDED, () => {
         if (!job) return;
-        // 流式模式先解除界面锁，然后才发 MESSAGE_RECEIVED。给最终 token 数留一个回调间隔。
         if (context().streamingProcessor?.isStopped) return finish(true);
         const current = job;
-        clearTimeout(ending);
-        ending = setTimeout(() => {
+        cancelEnd ??= waitForReply(context, () => {
             if (current === job) finish(true);
-        }, 250);
+        });
     });
     bus.on(e.CHAT_CHANGED, () => {
         candidate = sentId = null;

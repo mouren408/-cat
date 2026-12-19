@@ -24,11 +24,13 @@ export function installBook(root) {
             }
             const phase = pen * 2.0944;
             copy.querySelectorAll('path').forEach((path, i) => {
-                if (name.startsWith('peek') && path.getAttribute('fill') === 'var(--eye)')
-                    path.style.transform = 'translate(var(--gaze,0px),1px)';
+                if (path.getAttribute('fill') === 'var(--eye)') {
+                    path.style.transform = 'translate(var(--gaze,0px),' +
+                        (name.startsWith('peek') ? '1px' : 'var(--gaze-y,0px)') + ')';
+                }
                 const w = path.getAttribute('stroke-width');
                 if (w) {
-                    const weight = Number(w) + 0.29 * Math.sin(i * 1.7 + phase);
+                    const weight = Number(w);
                     path.style.strokeWidth = 'calc(' + weight.toFixed(2) + 'px + var(--edge,0px))';
                 }
                 if (!pen) return;
@@ -62,8 +64,9 @@ export const stage = `
 .cube[hidden],.toy[hidden],.rim{display:none}
 :host([data-placing]) button{outline:2px dashed #ffb56c;outline-offset:4px}
 :host([data-dark]) .rim,.dark .rim{display:inline;--edge:5px;stroke:#fff4e6}
-@keyframes longhair-breathe {50%{transform:translateY(-1.75px)}}
-@media (prefers-reduced-motion:no-preference){.studio.resting [data-id=figure],.studio.resting .rim{animation:longhair-breathe 3.8s ease-in-out infinite}}
+@keyframes longhair-breathe {44%{transform:translateY(-0.88px)}}
+@media (prefers-reduced-motion:no-preference){.studio [data-id=breath]{animation:longhair-breathe 4.1s ease-in-out infinite}
+.studio.paused [data-id=breath]{animation-play-state:paused}}
 .toy{z-index:1;pointer-events:auto;touch-action:none;border-radius:50%;cursor:pointer}
 </style>
 <svg class="studio" viewBox="-120 -200 240 240" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -109,10 +112,38 @@ export const stage = `
   <path d="M-16 4Q-6 -16 5 -9C12 -6 23 8 15 14Q10 18 0 14C-11 21 -24 17 -16 4Z"/>
   <ellipse cx="-19" cy="-7" rx="5" ry="7"/><ellipse cx="-7" cy="-17" rx="5" ry="7"/><ellipse cx="7" cy="-17" rx="5" ry="7"/><ellipse cx="19" cy="-7" rx="5" ry="7"/>
  </g>
- <g data-id="skin"><use class="rim"/><use data-id="figure"/></g>
+ <g data-id="skin"><g data-id="breath"><use class="rim"/><use data-id="figure"/><use data-id="between"/><g data-id="layer" style="display:none"/></g></g>
  <g data-id="ball" stroke-width="4.6">
    <circle r="41" fill="#ffa59b"/>
    <path d="M-37 -15Q0 -6 27 29M-25 -30Q9 -19 37 12M-34 23Q-29 7 -11 -2M-20 34Q-16 19 3 9M-7 -23L10 -38"/>
+ </g>
+ <g data-id="moth" stroke-width="2.6">
+  <g data-id="butterfly" fill="#ffa781" stroke-width="2.9">
+   <g data-id="flutter">
+    <path d="M0 4C-33 1 -23 -29 -9 -17Q-3 -13 0 -3Q5 -17 14 -18C29 -20 26 0 0 4Z"/>
+    <path d="M0 1Q-17 -4 -15 9C-13 17 -4 12 0 5C7 17 17 14 15 6Q14 -1 0 1Z" fill="#ffd17e"/>
+    <path d="M-16 -10L-13 -8M15 -10L12 -8" stroke="#fff5cf" stroke-width="4"/>
+   </g>
+   <path d="M-4 -10L0 -5L5 -10M0 -5V7" fill="none"/>
+  </g>
+  <g data-id="leaf" fill="#e5a75d">
+   <path d="M-17 5Q-10 -14 21 -9Q11 15 -17 5Z"/>
+   <path d="M-24 10L7 -3M-9 4L-6 -3" fill="none"/>
+  </g>
+  <g data-id="sunspot" stroke="none">
+   <ellipse rx="21" ry="12" fill="#ffcd4e" opacity=".33"/>
+   <ellipse rx="14" ry="8" fill="#fff9ba" stroke="#f1ab43" stroke-width="2.4"/>
+   <path d="M-8 -2L-3 -3" stroke="#fff" stroke-width="3"/>
+  </g>
+  <g data-id="cricket" fill="#a7bd7c">
+   <path d="M-8 4Q-10 -8 -2 -6Q6 -6 13 1Q4 7 -8 4Z"/>
+   <path d="M-7 -3L-14 -11M-4 -4L-7 -14M-2 5L5 -5L12 8" fill="none"/>
+   <circle cx="-5" cy="-1" r=".6"/>
+  </g>
+  <g data-id="wings" fill="#ffd589">
+   <path d="M0 1Q-14 -2 -10 -10Q-3 -12 0 -2Q3 -12 10 -10Q14 -2 0 1Z"/>
+   <path d="M0 -2V4"/>
+  </g>
  </g>
  <circle data-id="dot" fill="#fc544d" stroke="#fff7e4" stroke-width="3" r="10"/>
 </svg>

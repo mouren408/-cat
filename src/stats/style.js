@@ -137,7 +137,18 @@ footer svg{width:15px;height:15px}
 .explain{font-size:14px;line-height:1.7;color:var(--soft);padding:4px 3px 12px}
 .explain h2{margin:18px 0 5px;color:var(--ink)}
 .explain h2:first-child{margin-top:0}
-dialog.erase{width:min(398px,calc(100% - 36px));margin:auto;inset:0;border-radius:23px;border:1px solid var(--line);max-height:90vh;max-height:90dvh;overflow:auto}
+ .transfer{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.transfer button{min-height:44px;background:var(--wash);font-size:14px}
+.transfer small{grid-column:1/-1}
+.backup-dialog fieldset{margin:14px 0;padding:0;min-width:0;border:0}
+.backup-dialog label{display:flex;align-items:center;gap:6px;min-height:42px;cursor:pointer;font-size:14px}
+.backup-dialog input{margin:0;accent-color:var(--accent)}
+.backup-dialog .projection{display:grid;grid-template-columns:auto 1fr 1fr;gap:7px;font-size:13px;font-variant-numeric:tabular-nums}
+.projection span:not(:nth-child(3n+1)){text-align:right;overflow-wrap:anywhere}
+.projection span:nth-child(3n){font-weight:700}
+.choices .apply-counts{background:var(--ink);color:var(--paper)}
+.choices .danger{background:#aa4237;color:white}
+dialog.backup-dialog,dialog.erase{width:min(398px,calc(100% - 36px));margin:auto;inset:0;border-radius:23px;border:1px solid var(--line);max-height:90vh;max-height:90dvh;overflow:auto}
 .confirm-box{padding:23px}
 .confirm-box h2{font-size:19px}
 .confirm-box p{margin:12px 0 0;font-size:14px;color:var(--soft);line-height:1.7}
@@ -147,6 +158,10 @@ dialog.erase{width:min(398px,calc(100% - 36px));margin:auto;inset:0;border-radiu
 .choices button:disabled{opacity:.6}
 .confirm-box .error{color:var(--accent)}
 .hint{font-size:13px;color:var(--accent);margin:0 2px 10px}
+.album-link{position:relative;font-size:14px;color:var(--teal);font-weight:600;padding:0 10px;height:40px;background:var(--wash);flex:none}
+.album-link.unread:after{content:"";position:absolute;right:1px;top:1px;background:#df553c;width:8px;height:8px;border-radius:50%}
+@media(max-width:530px){.album-link{padding:0 6px;font-size:13px}header .title .sample{display:none}}
+@media(max-width:400px){dialog header{flex-wrap:wrap}header .title h1{font-size:17px}dialog .seg button{min-width:36px;padding:4px}dialog header .circle{width:32px}}
 button.save{font-size:14px;gap:5px;border-radius:13px;height:40px;color:var(--accent);background:var(--peach);font-weight:600;display:flex;align-items:center;padding:0 12px}
 .save svg{width:18px;height:18px}
 dialog.saving{width:min(430px,100%)}

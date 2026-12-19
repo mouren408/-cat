@@ -1,0 +1,303 @@
+import { sheets, stamps } from './catalog.js';
+import { postmark, mascot } from './art.js';
+import { plates, pane, print, picture } from './press.js';
+import { film, reflect } from './foil.js';
+import { albumStyle } from './style.js';
+
+const icons = {
+    back:'M15 5L8 12L15 19', next:'M9 5L16 12L9 19', down:'M5 9L12 16L19 9',
+    close:'M6 6L18 18M18 6L6 18',
+    cover:'M4 5Q4 3 7 3H19V18H7Q4 18 4 21ZM4 21H19V18M8 4V18M11 7H16',
+    hills:'M2 19L9 8L12 12L16 5L23 19ZM10 15L12 12M13 10L16 12L19 10M16 5V1H21L20 3H16',
+    garden:'M12 9C6 -3 0 8 7 10C-3 16 8 21 11 14C14 23 24 16 17 12C26 7 17 2 12 9ZM12 12Q10 19 16 22',
+    hearth:'M16 8Q24 7 20 13L17 15M3 8H17Q17 20 10 20Q3 20 3 8ZM3 21H19M7 1Q5 3 8 5M12 1Q10 3 13 5',
+    desk:'M6 4H18Q21 4 21 7V18Q21 21 18 21H6Q3 21 3 18V7Q3 4 6 4ZM8 9V10M12 12V13M16 15V16',
+    hand:'M12 7Q7 4 2 6V20Q7 18 12 21Q17 18 22 20V6Q17 4 12 7V21M16 3V12L18 10L20 12V3Z',
+    boat:'M2 13L12 2L22 13L18 19H6ZM2 13L12 16L22 13M12 2V16M2 22Q5 20 8 22T14 22T20 22',
+    tree:'M10 21H14L13 15C23 18 24 9 19 8C20 0 6 0 6 7C0 8 1 18 11 15ZM11 15L8 10M13 15L17 10M12 13V7',
+    sky:'M3 6H21V19H3ZM3 7L12 14L21 7M3 19L9 12M21 19L15 12',
+};
+const icon = key => `<svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="${icons[key]}"/></svg>`;
+const no = i => String(i+1).padStart(2,'0');
+const total = Object.keys(stamps).length;
+const heading = `<h1>邮票册</h1><div class="progress"><div>已收集 <b></b> / ${total}</div><div class="track"><i></i></div></div>`;
+const layout = `
+<dialog class="album" aria-label="邮票册">
+ <div class="book">
+  <aside>
+    <div class="drawing">${mascot}</div>
+    ${heading}
+    <nav aria-label="邮票目录"></nav>
+  </aside>
+  <div class="rings" aria-hidden="true">${'<i></i>'.repeat(6)}</div>
+  <main>
+   <header>
+    <div class="mobile">${heading}</div>
+    <div class="caption"></div>
+    <button class="key theme" aria-label="切换封皮">${icon('cover')}</button>
+    <button class="key close" aria-label="合上邮票册" autofocus>${icon('close')}</button>
+   </header>
+   <div class="leaf">
+    <div class="sheet"></div>
+    <div class="grid"></div>
+   </div>
+   <footer>
+    <button class="key prev" aria-label="上一版">${icon('back')}</button>
+    <button class="page" aria-label="打开目录"></button>
+    <button class="key next" aria-label="下一版">${icon('next')}</button>
+   </footer>
+  </main>
+ </div>
+</dialog>
+<dialog class="detail" aria-label="邮票详情">
+ <button class="key close" aria-label="返回邮票册" autofocus>${icon('close')}</button>
+ <article></article><p role="status"></p>
+</dialog>`;
+
+// 独立挂载，只依赖邮票快照、订阅和已读写入。关闭时不保留画稿节点。
+export function createAlbum({ source, saveCounts, dark, flush }) {
+    const host = document.createElement('div');
+    host.id = 'little-study-album';
+    const root = host.attachShadow({mode:'open'});
+    document.body.append(host);
+    root.innerHTML = '<style>'+albumStyle+'</style>'+layout;
+    const $ = selector => root.querySelector(selector);
+    const book = $('.album'), detail = $('.detail'), leaf = $('.leaf');
+    const entries = [], presented = new Set();
+    let releaseLight;
+    let page = 0, theme, data, active, start, scheduled;
+
+    // 共用一只手动双骰盘。用同一个按钮保留本局落定的骰面，合册即清。
+    let rolled = false;
+    const tray = document.createElement('button');
+    tray.className = 'dice';
+    tray.innerHTML = '<strong aria-hidden="true"></strong> <span></span>';
+    function resetDice() {
+        rolled = false;
+        tray.querySelector('strong').textContent = '⚂ ⚄';
+        tray.querySelector('span').textContent = '掷一对骰子';
+        tray.removeAttribute('aria-label');
+    }
+    resetDice();
+    function throwDice(button) {
+        const roll = () => 1 + Math.floor(Math.random()*6);
+        const a = roll(), b = roll();
+        const faces = '⚀⚁⚂⚃⚄⚅';
+        button.querySelector('strong').textContent = faces[a-1]+' '+faces[b-1];
+        button.querySelector('span').textContent = '再掷一次';
+        $('.detail p').textContent = a+' 点 · '+b+' 点';
+        const again = rolled;
+        rolled = true;
+        button.setAttribute('aria-label', a+' 点和 '+b+' 点，再掷一次');
+        if ((again && !data['07']) || ((a===6 || b===6) && !data['06'])) {
+            Promise.resolve(saveCounts({ die:Math.max(a,b), stampEvent:again?'again':undefined, at:Date.now() }))
+                .catch(()=>{ $('.detail p').textContent = '这次没有保存成功，请稍后再试。'; });
+        }
+    }
+    function light(surface) {
+        releaseLight?.();
+        releaseLight=reflect(surface);
+    }
+    function bind(button, before) {
+        entries.push(button);
+        button.onclick = () => { before?.(); open(); };
+        notify();
+    }
+    function notify() {
+        data = source.getStamps();
+        const unread = Object.values(data).some(item => !item.seen);
+        for (const button of entries) {
+            button.classList.toggle('unread', unread);
+            button.setAttribute('aria-label',unread ? '邮票册，有新邮票' : '邮票册');
+        }
+    }
+    function applyTheme() {
+        const black = theme ?? dark();
+        for (const dialog of [book, detail]) dialog.classList.toggle('black', black);
+        $('.theme').title = black ? '换浅色封皮' : '换黑色封皮';
+        $('.theme').setAttribute('aria-pressed',black);
+    }
+    function open() {
+        if (book.open) return;
+        notify();
+        applyTheme();
+        void flush?.();
+        book.querySelector('svg[width="0"]')?.remove();
+        book.insertAdjacentHTML('afterbegin',plates());
+        draw();
+        book.showModal();
+        if (!data['48']) Promise.resolve(saveCounts({stampEvent:'album',at:Date.now()})).catch(()=>{});
+        turn(1);
+    }
+    const count = sheet => sheet.ids.filter(id=>data[id]).length;
+    function directory() {
+        return sheets.map((s,i) => {
+            const fresh = s.ids.some(id=>data[id] && !data[id].seen);
+            const n = count(s);
+            return `<button data-index="${i}" aria-current="${page===i}" class="${fresh?'unread':''}">
+                ${icon(s.art)}<span>${s.title}</span>${n===s.ids.length?'<em>齐</em>':''}
+                <small>${n} / ${s.ids.length}</small></button>`;
+        }).join('');
+    }
+    function draw() {
+        const sheet = sheets[page], n = count(sheet);
+        for (const progress of root.querySelectorAll('.progress')) {
+            const size = Object.keys(data).length;
+            progress.querySelector('b').textContent = size;
+            progress.querySelector('i').style.width = size / total * 100 + '%';
+        }
+        const current = root.activeElement?.dataset;
+        const scroll = $('nav').scrollTop;
+        $('nav').innerHTML = directory();
+        $('nav').scrollTop = scroll;
+        const title = `<span class="serial">${no(page)}</span><h2>${sheet.title}</h2><small>${n} / ${sheet.ids.length}</small>`;
+        const complete = n === sheet.ids.length;
+        const badge = complete ? `<button class="badge" aria-label="已集齐，放大整版">${postmark}已集齐 ${icon('next')}</button>` : '';
+        $('.caption').innerHTML = title + badge;
+        $('.sheet').innerHTML = `<button class="choose" aria-label="选择邮票版">${title}${icon('down')}</button>` + badge;
+        let arrivals = 0;
+        const delays = [];
+        const buttons = sheet.ids.map((id,i) => {
+            const item = data[id], [name,hint,hidden] = stamps[id];
+            const fresh = item && !item.seen, land = fresh && !presented.has(id);
+            if (land) { presented.add(id); delays[i] = ++arrivals * 85; }
+            const label = item ? name+'，'+item.date+' 收到' : hidden ? '？' : hint;
+            return `<button data-stamp="${id}" aria-label="${label}${fresh?'，新收到':''}"
+                class="slot ${item?'filled':'empty'} ${land?'arrival':''}" style="--delay:${delays[i] || 0}ms">
+                ${!item ? '<span class="hint '+(hidden?'secret':'')+'">'+(hidden?'？':hint)+'</span>' : ''}
+                ${fresh ? '<span class="new">NEW</span>' : ''}
+                ${land ? '<span class="strike">'+postmark+'</span><i class="burst"></i>' : ''}
+            </button>`;
+        }).join('');
+        $('.grid').innerHTML = `<div class="pane ${sheet.finish}">${pane(sheet,page,data,delays)}${film(sheet,data)}
+            <div class="fields">${buttons}</div></div>`;
+        if (!detail.open) light($('.pane'));
+        $('.page').innerHTML = `<b>${no(page)}</b><span>/</span>${String(sheets.length).padStart(2,'0')}`;
+        $('.prev').disabled = !page;
+        $('.next').disabled = page === sheets.length-1;
+        $('.grid').classList.toggle('celebrate',complete && arrivals>0);
+        if (current?.stamp) $('[data-stamp="'+current.stamp+'"]')?.focus({preventScroll:true});
+        if (current?.index) $('nav [data-index="'+current.index+'"]')?.focus({preventScroll:true});
+    }
+    function turn(step) {
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            // 版张更换时连同旧动画一起移除，常驻页不保留上一版的变换和点击区域。
+            $('.pane').animate([
+                {transform:`perspective(950px) rotateY(${step*26}deg) translateX(${step*5}%)`,opacity:.24,filter:'brightness(.84)'},
+                {transform:`perspective(950px) rotateY(${-step*2}deg)`,opacity:1,offset:.76},
+                {transform:'none'}
+            ],{duration:335,easing:'ease-out'});
+        }
+    }
+    function go(index) {
+        if (!sheets[index] || page===index) return;
+        const step = Math.sign(index-page);
+        page = index;
+        draw();
+        $('nav [aria-current=true]').scrollIntoView({block:'nearest'});
+        turn(step);
+    }
+    function show(key) {
+        const sheet = sheets[page], item = data[key];
+        let html, label;
+        active = key;
+        if (key==='directory') {
+            label = '邮票目录';
+            html = '<h2>邮票目录</h2><nav>'+directory()+'</nav>';
+        } else if (key==='full') {
+            if (count(sheet)!==sheet.ids.length) return;
+            label = sheet.title+'整版画';
+            html = `<div class="whole ${sheet.finish}">${picture(sheet)}${film(sheet)}</div><h2>${sheet.title}</h2><div>第 ${no(page)} 版 · 已集齐</div>`;
+        } else {
+            const [name,hint,hidden] = stamps[key];
+            // 老朝露、周末来信可能只在一天或一周内达成，不能倒推收件经历。
+            const memory = { '09':'露珠闪了一下，窗边多了一封信。', '10':'翻过一页日历，信还在这里。' };
+            const reason = item && memory[key] ? memory[key]+'<br>现在的收信条件 · '+hint : hint;
+            label = item || !hidden ? name : '？';
+            html = `<div class="big ${sheet.finish} ${item?'':'empty'}">${print(sheet,sheet.ids.indexOf(key),item)}${item?film(sheet):'<span>？</span>'}</div>
+                <h2>${label}</h2><div>${!item && hidden ? '还是秘密' : reason}</div>`+
+                (item ? `<time>${item.date.replaceAll('-','.')} 收到</time>` : '');
+        }
+        $('article').innerHTML = html;
+        if (key==='06' || key==='07') $('article').append(tray);
+        $('.detail p').textContent = '';
+        detail.setAttribute('aria-label',label);
+        if (!detail.open) detail.showModal();
+        light($('.big,.whole'));
+        if (item && !item.seen) {
+            Promise.resolve(saveCounts({seen:key})).catch(()=>{
+                if (active===key) $('.detail p').textContent = '已读状态未能保存，请稍后再试。';
+            });
+        }
+    }
+    source.subscribe(({type})=>{
+        if (!['stampUnlocked','stampChanged','stats:cleared'].includes(type)) return;
+        notify();
+        if (type==='stats:cleared') { presented.clear(); resetDice(); }
+        if (type==='stats:cleared' && detail.open) detail.close();
+        if (!book.open || scheduled) return;
+        // 一笔计数可能同时收到好几枚，不让后一次重绘截断前一次。
+        scheduled = true;
+        queueMicrotask(()=>{
+            scheduled = false;
+            if (!book.open) return;
+            draw();
+            if (detail.open && active==='directory') $('.detail nav').innerHTML = directory();
+            if (detail.open && stamps[active] && data[active] && $('.big.empty')) show(active);
+        });
+    });
+    for (const dialog of [book,detail]) {
+        dialog.onclick = e => {
+            const b = e.target.closest('button');
+            if (e.target===dialog || b?.matches('.close')) dialog.close();
+            if (!b) return;
+            if (b.matches('.dice')) throwDice(b);
+            if (b.dataset.index) {
+                if (detail.open) detail.close();
+                go(+b.dataset.index);
+            }
+            if (b.dataset.stamp) show(b.dataset.stamp);
+            if (b.matches('.choose,.page')) show('directory');
+            if (b.matches('.badge')) show('full');
+            if (b.matches('.prev')) go(page-1);
+            if (b.matches('.next')) go(page+1);
+            if (b.matches('.theme')) { theme = !book.classList.contains('black'); applyTheme(); }
+        };
+        dialog.onkeydown = e => {
+            e.stopPropagation();
+            if (dialog!==book) return;
+            if (e.key==='ArrowRight') go(page+1);
+            if (e.key==='ArrowLeft') go(page-1);
+        };
+    }
+    book.onclose = () => {
+        if (book.open) return;
+        resetDice();
+        book.querySelector('svg[width="0"]')?.remove();
+        light(null);
+        $('.grid').replaceChildren();
+    };
+    detail.onclose = () => {
+        if (detail.open) return;
+        if (book.open && stamps[active]) $('[data-stamp="'+active+'"]')?.focus({preventScroll:true});
+        $('article').replaceChildren();
+        active = null;
+        light(book.open ? $('.pane') : null);
+    };
+    leaf.ontouchstart = e => {
+        if (e.touches.length!==1) { start=null; return; }
+        const touch=e.touches[0];
+        const drag=e.target.closest('.pane')?.querySelector('.rainbow') &&
+            !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        start={clientX:touch.clientX, clientY:touch.clientY, time:e.timeStamp, drag};
+    };
+    leaf.ontouchend = e => {
+        if (!start) return;
+        const dx = e.changedTouches[0].clientX-start.clientX;
+        const dy = e.changedTouches[0].clientY-start.clientY;
+        // 在全息票上，快划翻版，慢拖看流光。版外的左右滑动仍然翻版。
+        if ((!start.drag || e.timeStamp-start.time<350) && Math.abs(dx)>45 && Math.abs(dx)>Math.abs(dy)*1.5) go(page-Math.sign(dx));
+        start = null;
+    };
+    return { open, bind };
+}

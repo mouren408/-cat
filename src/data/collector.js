@@ -1,5 +1,6 @@
 import { inputTokens, outputTokens, replyLength } from './counts.js';
 import { playClock } from './clock.js';
+import { replyTimeout, waitForReply } from './completion.js';
 import { emit, store } from './store.js';
 
 const continuations = new Set(['continue', 'append', 'appendFinal']);
@@ -48,18 +49,42 @@ function messageKey(ctx, index, message) {
 
 export function observeChat(commit, promptCount, get = context) {
     const { eventSource: bus, eventTypes: e } = get();
+    const delayed = new Map();
     let run,
+        active = listen(),
         sequence = 0;
+    function listen() {
+        const handler = (index, type) => received(handler, index, type);
+        bus.makeFirst(e.MESSAGE_RECEIVED, handler);
+        return handler;
+    }
+    function forget(handler) {
+        clearTimeout(delayed.get(handler)?.timer);
+        delayed.delete(handler);
+    }
+    function moveOn() {
+        // 酒馆发事件时复制监听列表。只有已发出、还在前一个扩展里的通知能调到旧监听者。
+        // 切卡或重抽后，哪怕楼号、生成类型完全相同，新通知也不能代领旧账。
+        if (run?.reply) {
+            const handler = active;
+            const entry = run.reply;
+            bus.removeListener(e.MESSAGE_RECEIVED, handler);
+            active = listen();
+            delayed.set(handler, entry);
+            entry.timer = setTimeout(() => forget(handler), Math.max(0, entry.change.at + replyTimeout - Date.now()));
+        }
+        finish();
+    }
     function finish(current = run) {
         if (!current || current !== run) return;
         clearTimeout(current.guard);
-        clearTimeout(current.ending);
+        current.cancelEnd?.();
         run = null;
         emit('generation:ended', 'generation', 1, 0);
     }
     bus.on(e.GENERATION_STARTED, (type, options, dryRun) => {
         if (dryRun || ignore.has(type)) return;
-        finish();
+        moveOn();
         const ctx = get();
         if (ctx.onlineStatus === 'no_connection') return;
         const previous = ctx.chat.at(-1);
@@ -102,14 +127,9 @@ export function observeChat(commit, promptCount, get = context) {
     bus.on(e.STREAM_TOKEN_RECEIVED, (chunk) => {
         if (run && run.firstAt === undefined && chunk?.length) run.firstAt = Date.now();
     });
-    // 出错时酒馆会先发一个相同名字的通知。在处理器被清空前分辨，只接收正常结束的回复。
-    bus.makeFirst(e.MESSAGE_RECEIVED, (index, type) => {
-        if (!run || ignore.has(type)) return;
-        const ctx = get(),
-            row = ctx.chat[index];
-        if (ctx.streamingProcessor?.isStopped || run.chat !== conversation(ctx)) return finish();
-        if (!row || row.is_user || row.is_system) return;
-        const current = run;
+    function result(current, ctx, index, type) {
+        const row = ctx.chat[index];
+        if (!row || row.is_user || row.is_system) return null;
         const continuation = continuations.has(type) || continuations.has(current.type);
         const reroll = current.type === 'swipe' || type === 'swipe' || !!current.replacing;
         const count = outputTokens(
@@ -119,8 +139,7 @@ export function observeChat(commit, promptCount, get = context) {
         );
         const waitMs =
             current.firstAt === undefined ? null : current.firstAt - (current.sentAt ?? current.start);
-        finish(current);
-        void commit({
+        return {
             at: Date.now(),
             key: messageKey(ctx, index, row),
             role: role(ctx, row),
@@ -128,18 +147,56 @@ export function observeChat(commit, promptCount, get = context) {
             reroll,
             count,
             waitMs,
-        });
-    });
+        };
+    }
+    // 出错也可能发同名通知。只有收到相符的完成事件，才用它对应的数结账。
+    function received(handler, index, type) {
+        if (ignore.has(type)) return;
+        if (handler !== active) {
+            const entry = delayed.get(handler);
+            if (!entry || entry.index !== index || entry.type !== type) return;
+            forget(handler);
+            if (Date.now() - entry.change.at < replyTimeout) void commit(entry.change);
+            return;
+        }
+        if (!run) return;
+        const ctx = get();
+        if (ctx.streamingProcessor?.isStopped || run.chat !== conversation(ctx)) return finish();
+        if (ctx.streamingProcessor?.isFinished === false) return;
+        const { reply } = run;
+        if (reply && (reply.index !== index || reply.type !== type)) return;
+        const change = reply?.change ?? result(run, ctx, index, type);
+        if (!change) return;
+        finish();
+        void commit(change);
+    }
     bus.on(e.GENERATION_ENDED, () => {
         const current = run;
-        if (!current) return;
-        // 流式回复在解锁界面后才发 MESSAGE_RECEIVED，给同轮异步回调留一点时间。
-        clearTimeout(current.ending);
-        current.ending = setTimeout(() => finish(current), 250);
+        if (!current || current.cancelEnd) return;
+        const ctx = get();
+        const stream = ctx.streamingProcessor;
+        if (stream?.isFinished && !stream.isStopped && !stream.abortController?.signal?.aborted &&
+            Number.isInteger(stream.messageId) && stream.type && !ignore.has(stream.type) &&
+            current.chat === conversation(ctx)) {
+            const { messageId: index, type } = stream;
+            const change = result(current, ctx, index, type);
+            if (change) current.reply = { index, type, change };
+        }
+        current.cancelEnd = waitForReply(get, () => finish(current));
     });
     bus.on(e.GENERATION_STOPPED, () => finish());
-    bus.on(e.CHAT_CHANGED, () => finish());
-    return () => finish();
+    // 切到已有候选才算。酒馆开始新一轮生成时也发此事件，此时下标尚在末尾之外。
+    if (e.MESSAGE_SWIPED) bus.on(e.MESSAGE_SWIPED, index => {
+        const row = get().chat[index];
+        if (row && !row.is_user && !row.is_system && Number.isInteger(row.swipe_id) &&
+            row.swipe_id >= 0 && row.swipes?.length > 1 && row.swipe_id < row.swipes.length && !store.getStamps()['07'])
+            void commit({ stampEvent: 'swipe', at: Date.now() });
+    });
+    bus.on(e.CHAT_CHANGED, moveOn);
+    return () => {
+        for (const handler of delayed.keys()) forget(handler);
+        finish();
+    };
 }
 
 export function collect(commit, promptCount) {

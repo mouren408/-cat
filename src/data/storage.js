@@ -1,4 +1,5 @@
-import { apply, initialState, upgrade } from './statistics.js';
+import { updateStats } from './backup.js';
+import { initialState, upgrade } from './statistics.js';
 
 export async function openStorage(handle, publish) {
     const name = 'little-study:' + handle;
@@ -27,13 +28,20 @@ export async function openStorage(handle, publish) {
             request.onsuccess = () => {
                 state = request.result ?? initialState();
                 const upgraded = upgrade(state);
-                changed = change && apply(state, change);
+                try {
+                    // 这次打开小书房本身就能收到周年票，无需等到下一次聊天。
+                    changed = updateStats(state, change ?? { stampEvent:'study', at:Date.now() });
+                } catch (error) {
+                    tx.abort();
+                    reject(error);
+                    return;
+                }
                 if (changed || upgraded || !request.result) table.put(state, 'totals');
             };
             tx.onabort = () => reject(tx.error);
             tx.oncomplete = () => {
                 recent = state.recent;
-                publish(state, changed ? 'live' : 'sync');
+                publish(state, change && changed ? 'live' : 'sync');
                 if (changed) channel?.postMessage(state);
                 resolve(Boolean(changed));
             };

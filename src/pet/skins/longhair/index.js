@@ -1,8 +1,12 @@
-import { accents, chooseAccent } from './rest.js';
+import { games } from './play.js';
+import { createIdle, variant } from './idle.js';
+import { scenes } from './scenes.js';
+import { pages } from './pages.js';
+import { footing } from './footing.js';
 import { director } from './paths.js';
 import { clamp, ease, arc } from '../../motion.js';
 import { createDie } from '../dango/die.js';
-import { act, swat, travel, quietTimes, restPlan } from './actions.js';
+import { act, gait, dash, leap, swat, dieBase, travel, quietTimes, restPlan, sleepStart, printStart, pounceSpan, batAt, light } from './actions.js';
 import { installBook, stage } from './stage.js';
 
 // 同一份绘制入口供插件和逐帧样片使用。原点是脚底，所有道具按猫宽同比缩放。
@@ -10,7 +14,14 @@ export function createLonghair(root, breed, sampleBook) {
     root.innerHTML = stage;
     const ref = sampleBook || installBook(root);
     const svg = root.querySelector('.studio');
-    svg.classList.add(breed === 'ragdoll' ? 'rag' : 'silver');
+    // 两种花色共用同一副骨架。换色时保留原画、呼吸时钟和脚下的道具。
+    function recolor(next) {
+        if (next !== 'ragdoll' && next !== 'chinchilla') return false;
+        svg.classList.toggle('rag', next === 'ragdoll');
+        svg.classList.toggle('silver', next === 'chinchilla');
+        return true;
+    }
+    recolor(breed);
     const canvas = root.querySelector('.cube'),
         yarn = root.querySelector('.toy');
     const die = createDie(canvas, true);
@@ -29,26 +40,51 @@ export function createLonghair(root, breed, sampleBook) {
             'transform',
             'translate(' + x + ' ' + y + ') rotate(' + r + ') scale(' + k + ' ' + h + ')',
         );
-    let rushed = false,
-        pen = 0,
+    let pen = 0,
         timer,
         rest = '',
-        still, lastAccent, yawnAt = 0;
-    function redraw(pose, stroke) {
+        still, previousFocus, yawnAt = 0, noticeAt = 0;
+    if (!sampleBook) parts.layer.id = 'live-ink';
+    const page = pages(ref, root, !sampleBook && parts.layer);
+    function redraw(pose, stroke, ink) {
         const href = ref(pose, stroke);
-        attr(rim, 'href', href);
+        const mid = ink && page(ink.from, ink.to, ink.t);
+        // 浅底无需生成第二份 SVG 影子树。切换主题的同一帧重新取当前轮廓。
+        const dark = sampleBook ? document.body.classList.contains('dark') : root.host.hasAttribute('data-dark');
+        const direct = !sampleBook && mid?.startsWith('#ink-');
+        if (dark) attr(rim, 'href', direct ? '#live-ink' : mid || href);
+        else if (rim.hasAttribute('href')) rim.removeAttribute('href');
         attr(parts.figure, 'href', href);
+        // 原画和补间每次只显示一个，深底的白边也用同一张。
+        show(parts.layer, direct);
+        if (direct) attr(parts.layer, 'data-page', mid);
+        else parts.layer.removeAttribute('data-page');
+        if (mid) {
+            show(parts.figure, false);
+            if (direct) parts.between.removeAttribute('href');
+            else attr(parts.between, 'href', mid);
+        } else if (parts.figure.style.display === 'none') {
+            parts.between.removeAttribute('href');
+            show(parts.figure, true);
+        }
     }
-    const guide = director();
-    let tween;
+    let guide = director();
+    const feet = footing();
+    let tween, poseOnScreen, followButton, framePending, plaything, facing = false;
     function pause() {
         cancelAnimationFrame(tween);
         tween = null;
         clearTimeout(timer);
         timer = null;
+        if (document.hidden || root.host?.hidden) {
+            // 整只猫已经离场，道具和手势都作废。重新显示时别在窝里补拍一次空拉杆。
+            // 可见时换工作或换花色仍沿用原来的过渡进度。
+            guide = director();
+            feet.reset();
+            plaything = null;
+        }
         rest = '';
         still = null;
-        svg.classList.remove('resting');
         yarn.hidden = true;
     }
     const delay = (min, max) => 1000 * (min + Math.random() * (max - min));
@@ -60,7 +96,37 @@ export function createLonghair(root, breed, sampleBook) {
     // 只在换图的短暂过渡中跑动画帧。重新定位时沿用当前画稿，不从头播。
     function showRest(pose) {
         still.pose = pose;
-        paint({ ...still.base, pose, resting: true }, still.point, still.size, pen);
+        paint({ ...still.base, pose, timing: still.release, ...still.attention, resting: true, tempo: still.tempo }, still.point, still.size, pen);
+    }
+    // 看手时不改变承重和原来的落点。离开时回到刚才的方向，别转回正脸。
+    function attend(hand) {
+        if (!still?.awake) return;
+        const idle=still.idle;
+        if (!hand) {
+            if (!still.attention) return;
+            still.attention=null;
+            still.release={ms:126, planted:true, twos:true, eyes:46};
+            idle.reset();
+            return finishAccent();
+        }
+        clearTimeout(timer);
+        const {mood,phase,y}=hand;
+        const x=hand.x*(still.base.mirror?-1:1);
+        const support=still.base.pose;
+        const behind=x<-.25;
+        const head={
+            sit:behind?'sitBack':y>.22?'sitLow':'sitFar',
+            loaf:behind?'loafTurn':y>.22?'loafLow':'loafFar',
+            chin:behind?'chinTurn':'chinLook',
+            sideRest:behind?'sideTurn':'sideLook',
+        }[support];
+        const ear=variant(idle.pose,'Ear');
+        still.attention={
+            pose:phase===1?still.pose:phase===2?ear:head,
+            gaze:clamp(x*1.6,-1,1)*mood.reach, gazeY:clamp(y*2,-1,1)*mood.reach,
+            timing:{ms:(phase===3?52:65)*mood.pace, planted:true, eyes:22*mood.pace},
+        };
+        showRest(still.pose);
     }
     function sleepTip() {
         if (!ready()) return;
@@ -68,51 +134,50 @@ export function createLonghair(root, breed, sampleBook) {
         timer = setTimeout(() => {
             showRest('nap');
             timer = setTimeout(sleepTip, delay(...still.span));
-        }, 450);
+        }, delay(0.38, 0.64));
     }
-    function planAccent() {
-        const { mode } = still;
-        if (mode === 'quiet') {
-            // 安静档仍按原来的两个时钟慢眨眼和转耳。
-            const next = Math.min(...still.due);
-            timer = setTimeout(() => {
-                const ear = next === still.due[1];
-                still.due[+ear] = performance.now() + (ear ? delay(40, 90) : delay(12, 25));
-                accent(ear ? 'ear' : 'blink');
-            }, Math.max(0, next - performance.now()));
-            return;
-        }
-        const pause = delay(3, 8) * (mode === 'rare' ? 2 : 1);
-        timer = setTimeout(() => accent(), Math.max(400, still.start + pause - performance.now()));
+    function planAccent(first=false) {
+        const wait=still.idle.delay(performance.now(),first);
+        timer=setTimeout(()=>accent(),wait);
+    }
+    function finishAccent() {
+        still.busy=false;
+        still.attention=null;
+        previousFocus=still.idle.target;
+        showRest(still.idle.settle());
+        planAccent();
     }
     function accent(request) {
-        if (!ready()) return;
-        const base = still.base.pose;
-        still.start = performance.now();
-        const name = request || chooseAccent(base, lastAccent, still.start >= yawnAt);
-        lastAccent = name;
-        if (name === 'yawn') yawnAt = still.start + delay(70, 130);
-        const steps = accents[base][name];
-        let i = 0;
+        if (!ready() || !still?.awake) return;
+        const now=performance.now();
+        const plan=still.idle.plan(now,request,now>=yawnAt);
+        if (plan.name==='yawn') yawnAt=now+delay(70,130);
+        still.busy=true;
+        still.tempo=plan.tempo;
+        let i=0;
         function advance() {
             if (!ready()) return;
-            if (i === steps.length) {
-                showRest(base);
-                planAccent();
-                return;
+            // 只移动画稿内的部位。每张原画已含相应的支撑和重心变化。
+            still.release={ms:Math.round(112*plan.tempo),planted:true,eyes:46};
+            if (i===plan.steps.length) return finishAccent();
+            const [pose,hold]=plan.steps[i++];
+            if (request==='notice' && i===2) {
+                still.attention={gaze:still.news,gazeY:-.72};
+                still.release.ms=68;
             }
-            const [pose, hold] = steps[i++];
             showRest(pose);
-            timer = setTimeout(advance, hold);
+            timer=setTimeout(advance,hold);
         }
         advance();
     }
-    function notice() {
-        if (!still?.awake || still.mode === 'quiet' || lastAccent === 'notice' ||
-            still.pose !== still.base.pose || performance.now() < still.noticeAt) return;
+    function notice(x) {
+        const now=performance.now();
+        if (!still?.awake || still.attention || still.busy || still.mode==='quiet' || now<noticeAt) return;
         clearTimeout(timer);
-        still.noticeAt = performance.now() + 4000;
-        timer = setTimeout(() => accent('notice'), 1150);
+        noticeAt=now+delay(10,17);
+        // 消息只给一个横向坐标，不跟每一段流式更新。先听，再决定抬不抬头。
+        still.news=clamp((x-still.point.x)/still.size,-1,1)*(still.base.mirror?-1:1) || 0;
+        timer=setTimeout(()=>accent('notice'),delay(.38,1.22));
     }
     function press({ progress, pressure, k }) {
         tr(parts.press, 0, 0, k);
@@ -131,28 +196,68 @@ export function createLonghair(root, breed, sampleBook) {
             }
         });
     }
+    // 被叫走时，飞蛾飞出，玩具球在原地收小。不跟着被拎走的猫，也不再接收点击。
+    // 赶路时猫缩成的球由脚底轨迹单独管理。
+    function putAwayToy(s, point, size, now) {
+        const kind = s.toy ? 'ball' : s.moth ? 'moth' : null;
+        if (kind || s.ball) {
+            plaything = kind && s[kind].k ? { kind, item: s[kind], point, size } : null;
+            return false;
+        }
+        if (!plaything) return false;
+        const old = plaything;
+        old.start ??= now;
+        const u = ease((now - old.start) / 180);
+        if (u === 1) {
+            plaything = null;
+            return false;
+        }
+        const { item } = old;
+        const dy = old.kind === 'ball' ? 41 * item.k * u : -22 * u;
+        s[old.kind] = {
+            ...item,
+            k: item.k * (1 - u) * old.size / size,
+            x: ((old.point.x - point.x) * 240 + item.x * old.size) / size,
+            y: ((old.point.y - point.y) * 240 + (item.y + dy) * old.size) / size,
+        };
+        return true;
+    }
     function paint(target, point, size, stroke) {
         // 每次只保留当前目标。主流程停下来后仍走完剩下的支撑帧，站稳即停。
         if (sampleBook) return draw(target, point, size, stroke);
         cancelAnimationFrame(tween);
-        function move() {
+        function move(tick) {
             tween = null;
             if (document.hidden || !svg.isConnected || root.host.hidden) return;
-            const { frame, moving } = guide(target, performance.now());
-            draw(frame, point, size, stroke);
-            if (moving) tween = requestAnimationFrame(move);
+            // 主流程已经约好这一帧，就让它用最新的目标先画。否则旧位置先消耗掉
+            // 本帧的时间，真正在走的脚只能用剩下的 0 ms，越走越落后。
+            if (tick !== undefined && framePending?.()) {
+                tween = requestAnimationFrame(move);
+                return;
+            }
+            const now = performance.now();
+            const { frame, moving } = guide(target, now);
+            const { drawn, moving: catching } = feet.follow(frame, point, size, now);
+            const closing = putAwayToy(drawn, point, size, now);
+            facing = !!drawn.mirror;
+            poseOnScreen = drawn.pose;
+            draw(drawn, point, size, stroke);
+            // 主流程结束以后仍可能剩几帧收脚，跟着实际脚底挪动触摸区。
+            if (tick !== undefined) followButton?.(feet.point(), size);
+            if (moving || catching || closing) tween = requestAnimationFrame(move);
+            return moving || catching || closing;
         }
-        move();
+        return move();
     }
     function draw(s, point, size, stroke) {
         const unit = size / 240;
         svg.style.width = svg.style.height = size + 'px';
         svg.style.transform =
             'translate3d(' + (point.x - size / 2) + 'px,' + (point.y - 200 * unit) + 'px,0)';
-        if (s.gaze !== undefined)
-            parts.skin.style.setProperty('--gaze', (s.gaze * 3.6).toFixed(2) + 'px');
-        const quiet = s.purr !== undefined;
-        redraw(s.pose, quiet ? 0 : (stroke ?? Math.floor(performance.now() / 141) % 3));
+        parts.skin.style.setProperty('--gaze', ((s.gaze || 0) * 3.6).toFixed(2) + 'px');
+        parts.skin.style.setProperty('--gaze-y', ((s.gazeY || 0) * 2.6).toFixed(2) + 'px');
+        const quiet = s.purr !== undefined || /^(belly|halfRoll|roll|side|nap|purr|delight)/.test(s.pose);
+        redraw(s.pose, quiet || !sampleBook ? 0 : (stroke ?? 0), s.ink);
         attr(
             parts.skin,
             'transform',
@@ -174,6 +279,7 @@ export function createLonghair(root, breed, sampleBook) {
             ['print', s.print],
             ['ball', s.ball],
             ['dot', s.dot],
+            ['moth', s.moth],
         ])
             show(parts[key], !!state);
         if (s.writer) {
@@ -185,14 +291,20 @@ export function createLonghair(root, breed, sampleBook) {
         }
         if (s.machine) press(s.machine);
         if (s.print) {
-            tr(parts.print, s.print.x, -12, 0.47, -19);
+            tr(parts.print, s.print.x, 0, 0.47, -19);
             attr(parts.print, 'opacity', s.print.opacity);
+        }
+        if (s.moth) {
+            const { x, y, angle, k, wing, kind = 'wings' } = s.moth;
+            for (const id of ['wings','butterfly','leaf','sunspot','cricket']) show(parts[id],id === kind);
+            tr(parts.moth, x, y, k, angle);
+            if (wing) tr(kind==='wings' ? parts.wings : parts.flutter, 0, 0, wing, 0, 1);
         }
         if (s.dot) tr(parts.dot, s.dot.x, s.dot.y, s.dot.k);
         if (s.ball) {
             const { x, y, k, angle } = s.ball;
             tr(parts.ball, x, y, k, angle);
-            if (yarn.onpointerdown && s.toy) {
+            if (yarn.onpointerdown && s.toy && !s.caught && k > 0.04) {
                 const radius = unit * 33;
                 yarn.hidden = false;
                 yarn.style.width = yarn.style.height = 2 * radius + 'px';
@@ -214,13 +326,13 @@ export function createLonghair(root, breed, sampleBook) {
                 pause();
                 rest = key;
                 if (key) {
-                    svg.classList.add('resting');
                     const mode = state.idleMode;
-                    const start = performance.now();
-                    still = { awake, mode, start, base: s, pose: s.pose, noticeAt: 0 };
+                    still = { awake, mode, base:s, pose:s.pose };
                     if (awake) {
-                        if (mode === 'quiet') still.due = [start + delay(12, 25), start + delay(40, 90)];
-                        planAccent();
+                        still.idle=createIdle(s.pose,mode,state.readMood,previousFocus);
+                        still.pose=still.idle.settle();
+                        previousFocus=still.idle.target;
+                        planAccent(true);
                     } else if (mode !== 'quiet') {
                         still.span = mode === 'rare' ? [90, 180] : [35, 75];
                         timer = setTimeout(sleepTip, delay(...still.span));
@@ -233,56 +345,105 @@ export function createLonghair(root, breed, sampleBook) {
                 return showRest(still.pose);
             }
         }
-        if (rushed && s.purr === undefined) s.rot += 2 * Math.sin(performance.now() * 0.036);
-        if (state.move === 'chase') s.toy = true;
+        if (state.move === 'chase') {
+            s.toy = true;
+            s.caught = state.caught;
+        }
         paint(s, point, size, state.penVariant);
+        if (s.inFlight !== undefined) return { inFlight: s.inFlight };
         // 给下一段行程留下实际落脚点。
         if (kind === 'send' || kind === 'seal') return { x: point.x + (s.x * size) / 240, y: point.y };
     }
-    function flight(from, to, u, size, top, canRun = true) {
+    // 动作时钟从站稳之后再走。被打断时仍以已画出的姿态为起点，
+    // 收回伸出去的爪、撑起前身、转向，然后才使用目的地的坐标。
+    function prepare(point, size, mirror, pose = 'stand0', dot) {
+        if (rest) pause();
+        return paint(act('pose', { mirror, pose, dot, urgent: pose === 'rise' }), point, size, 0);
+    }
+    function flight(from, to, u, size, top, canRun = true, sample) {
         if (rest) pause();
         const close = canRun && Math.abs(from.y - to.y) < size * 0.25 && Math.abs(from.x - to.x) < size * 2.5;
-        const { s, point } = travel(from, to, u, size, top, close);
+        const { s, point } = travel(from, to, u, size, top, close, feet.arrived(to, size));
+        // 缩成球前还朝着原来那一边。保持朝向，落地后按下一处工作转身。
+        if (!close || Math.abs(to.x - from.x) < size * 0.15) s.mirror = facing;
+        // 小样已经排好了中间帧。二次碰壁横穿跑道时也沿用这条姿势路线。
+        if (sample) applySample(s, sample);
         paint(s, point, size);
         return point;
     }
+    function applySample(drawn, sample) {
+        drawn.ink = sample.ink;
+        drawn.pose = sample.pose;
+        drawn.mirror = sample.mirror;
+        drawn.x += sample.x;
+        drawn.y += sample.y;
+    }
     function roll(track, motion, elapsed, size, top, dark, stroke, sample) {
         const ms = elapsed - 620;
+        const { close } = motion;
         const p = motion.at(ms, track);
         const appear = ease(elapsed / 150);
-        const opacity = appear * (1 - ease((ms - motion.duration - 225) / 185));
+        const opacity = appear * (1 - ease((ms - motion.duration - 225) / 185)) * (1 - ease(close?.fade || 0));
         canvas.hidden = !opacity;
         if (opacity) die(p, track, appear, opacity, dark);
-        const cross = motion.double
+        // 正在横穿时先落稳。收尾时骰子还能滚，但不会因此再起跳一次。
+        const cross = close ? Number(close.other) : motion.double
             ? clamp((ms - motion.hit - 40) / Math.max(1, motion.second - motion.hit - 50))
             : 0;
-        if (cross > 0 && cross < 1) return flight(track.cat, track.other, cross, size, top, false);
-        const cat = cross === 1 ? track.other : track.cat;
+        if (cross > 0 && cross < 1) return flight(track.cat, track.other, cross, size, top, false, sample);
+        const side = cross === 1 ? 'other' : 'cat';
+        const cat = track[side];
         const dir = cross === 1 ? track.direction : -track.direction;
-        const dy = ((track.launch - track.edge * 0.5 - cat.y) * 240) / size + 11;
-        const drawn = swat(ms / 1000, dir, p, motion, dy);
-        if (sample) {
-            drawn.pose = sample.pose;
-            drawn.mirror = sample.mirror;
-            drawn.x += sample.x;
-            drawn.y += sample.y;
+        const drawn = swat(ms / 1000, dir, p, motion);
+        drawn.y = (dieBase(track, side, elapsed, size, close).y - cat.y) * 240 / size;
+        if (close && !close.hit) {
+            drawn.pose = 'watch';
+            drawn.x *= 1 - ease(close.fade);
         }
+        if (sample) applySample(drawn, sample);
         paint(drawn, cat, size, stroke);
         return cat;
     }
     return {
         render,
+        recolor,
+        gait,
+        batAt,
+        dieBase,
+        dash,
+        leap,
+        printFrom: (point, size) => ({ x: point.x + printStart * size / 240, y: point.y }),
+        watchFrom(point, size, aim) {
+            // 守候时猫会和光点保持一段距离，落脚点要包含原画偏移。
+            const frame = act('write', { time: 0, beat: 0, aim });
+            return { x: point.x + frame.x * size / 240, y: point.y };
+        },
+        game: name => Object.hasOwn(games, name),
+        entry: name => scenes[name]?.[0][0],
+        sleepStart: () => sleepStart(poseOnScreen),
+        prepare,
+        bindFrame(onStep, pending) {
+            followButton = onStep;
+            framePending = pending;
+        },
+        rebase: feet.rebase,
+        arrived: feet.arrived,
+        point: feet.point,
+        pose: () => poseOnScreen,
+        perch: () => still?.awake && still.base.pose,
+        landing: () => still?.idle?.pose,
+        facing: () => facing,
         notice,
+        attend,
         flight,
         roll,
         yarn,
         pause,
         tracksCursor: true,
+        pounceSpan,
+        light,
         durations: quietTimes,
         restPlan,
-        hurry(value) {
-            rushed = value;
-        },
         hideDie() {
             canvas.hidden = true;
         },

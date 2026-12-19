@@ -119,3 +119,14 @@
     display: none;
 }
 #little-study-pet-settings .pet-credit { font-variant-numeric: tabular-nums; }
+
+#little-study-pet-settings .pet-journal { display:flex; gap:.5em; }
+#little-study-pet-settings .pet-journal button { width:100%; position:relative; }
+#little-study-pet-settings .album-link.unread:after {
+    content:""; position:absolute; right:6px; top:5px; width:8px; height:8px;
+    background:#df553c; border-radius:50%;
+}
+#little-study-pet-settings .pet-danger { justify-items:end; margin-top:.6em; }
+#little-study-pet-settings .pet-clear { padding-inline:1em; font-size:.86em; }
+#little-study-pet-settings .pet-motion[hidden] { display:none; }
+#little-study-pet-settings .pet-line .pet-reply { width:7.5em; max-width:52%; }

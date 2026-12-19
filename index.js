@@ -1,10 +1,13 @@
 import * as chatCompletion from '../../../openai.js';
 import { getCurrentUserHandle } from '../../../user.js';
 import { mountPet, isDark } from './src/pet/index.js';
+import { observeHand } from './src/stamps/hand.js';
+import { observeDie } from './src/stamps/die.js';
 import { createStats } from './src/stats/panel.js';
 import { collect, roleKey } from './src/data/collector.js';
 import { openStorage } from './src/data/storage.js';
-import { apply, initialState } from './src/data/statistics.js';
+import { updateStats } from './src/data/backup.js';
+import { initialState } from './src/data/statistics.js';
 import { store, publish } from './src/data/store.js';
 
 export { store };
@@ -23,6 +26,9 @@ function people() {
 }
 
 async function init() {
+    // 两个安装目录或带不同版本参数的入口会各执行一次。挂载在首个 await 前
+    // 同步完成，第二次须在订阅酒馆事件、开启计时和创建面板之前返回。
+    if (document.getElementById('little-study-pet')) return;
     const ctx = SillyTavern.getContext();
     ctx.extensionSettings.littleStudy ??= {};
     const promptCount = () => chatCompletion.promptManager?.tokenUsage;
@@ -37,22 +43,21 @@ async function init() {
             note = '浏览器存储不可用，这次的统计只在本页保留。';
             const memory = initialState();
             return (change) => {
-                if (apply(memory, change)) publish(structuredClone(memory), 'live');
+                if (updateStats(memory, change)) publish(structuredClone(memory), 'live');
             };
         });
-    const clock = collect(
-        (change) =>
-            ready
-                .then((commit) => commit(change))
-                .catch(() => {
-                    note = '这次统计没有保存成功，请检查浏览器存储空间。';
-                }),
-        promptCount,
-    );
+    const record = (change) => ready
+        .then((commit) => commit(change))
+        .catch(() => {
+            note = '这次统计没有保存成功，请检查浏览器存储空间。';
+        });
+    observeDie(record);
+    const clock = collect(record, promptCount);
     const stats = createStats({
         source: store,
         people,
-        flush: clock.flush,
+        flush: async () => { await ready; await clock.flush(); },
+        saveCounts: async change => (await ready)(change),
         clear: async () => {
             const commit = await ready;
             await commit({ clear: true, at: Date.now() });
@@ -61,6 +66,8 @@ async function init() {
         notice: () => note,
     });
     await mountPet(ctx, stats);
+    observeHand(ctx, store, record);
+    stats.attachAlbum();
 }
 
 jQuery(() => init().catch((error) => console.error('[酒馆小书房] 加载失败', error?.name)));

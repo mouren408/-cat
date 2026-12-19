@@ -1,3 +1,5 @@
+import { awardStamps } from '../stamps/awards.js';
+
 const units = {
     userFloors: '楼',
     aiFloors: '楼',
@@ -33,17 +35,41 @@ function details(since) {
     return { since, days: {}, all: facts(), chatted: {}, bestDay: null };
 }
 
+// 随机来源只标记一份计数。与账号、角色和聊天标识无关，清空后另起一份。
+function originId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
 export function initialState(since = Date.now()) {
     const metrics = {};
     for (const id of Object.keys(units)) metrics[id] = metric(id, since);
-    return { metrics, revision: 0, recent: [], intervals: [], details: details(since) };
+    return { metrics, stamps: {}, stampVersion: 2, origin: originId(), local:null, sources:null, revision: 0, recent: [], intervals: [], details: details(since) };
 }
 
 // 老版本只有累计值，保留它们的起算时间，不把历史总量误算到升级当天。
 export function upgrade(state, now = Date.now()) {
-    if (state.details) return false;
+    const legacy = !state.origin;
+    if (legacy) state.origin = originId();
+    if (state.details && state.stamps && state.stampVersion === 2) return legacy;
+    state.stampVersion = 2;
     for (const id of Object.keys(units)) state.metrics[id] ??= metric(id, now);
-    state.details = details(now);
+    state.details ??= details(now);
+    state.stamps ??= {};
+    // 旧版 chatted 也包含仅有 AI 回复或重 roll 的日子，只有日计数能证明发过消息。
+    for (const [key, day] of Object.entries(state.details.days)) {
+        if (day.userFloors) state.details.chatted[key] = 'sent';
+    }
+    if (state.local) {
+        for (const [key, day] of Object.entries(state.local.details.days)) {
+            if (day.userFloors) state.local.details.chatted[key] = 'sent';
+        }
+    }
+    for (const part of state.sources || []) {
+        for (const [key, day] of Object.entries(part.days)) {
+            if (day.userFloors) state.details.chatted[key] = 'sent';
+        }
+    }
+    awardStamps(state, dateKey(now));
     return true;
 }
 
@@ -100,6 +126,7 @@ function mergeTime(state, start, end) {
     const credit = (a, b) => {
         if (a >= b) return;
         creditTime(state.details, a, b);
+        if (state.local) creditTime(state.local.details,a,b);
         delta += b - a;
     };
     const intervals = state.intervals.sort((a, b) => a[0] - b[0]);
@@ -157,10 +184,10 @@ function addFacts(bucket, change, at) {
     }
 }
 
-export function apply(state, change) {
+export function apply(state, change, localOnly = false) {
     const { key, interval, floor, count, input, reroll } = change;
     const at = change.at ?? Date.now();
-    upgrade(state, at);
+    if (!localOnly) upgrade(state, at);
     // 清空也走同一个读写事务。版本必须递增，否则其他标签会忽略清空后的数字。
     if (change.clear) {
         const empty = initialState(at);
@@ -171,6 +198,16 @@ export function apply(state, change) {
     }
     if (at < state.details.resetAt) return false;
     if (key && state.recent.includes(key)) return false;
+    if (change.seen) {
+        const stamp = state.stamps[change.seen];
+        if (!Object.hasOwn(state.stamps, change.seen) || stamp.seen) return false;
+        stamp.seen = true;
+    }
+    if (change.seen || change.die || change.stampEvent) {
+        if (!awardStamps(state, dateKey(at), change) && !change.seen) return false;
+        state.revision++;
+        return true;
+    }
     function add(id, delta, quality = 'exact') {
         const value = state.metrics[id];
         value.value += delta;
@@ -181,11 +218,13 @@ export function apply(state, change) {
         const delta = mergeTime(state, ...interval);
         if (!delta) return false;
         add('playTime', delta);
+        if (state.local) state.local.metrics.playTime.value += delta;
     } else {
         if (key) state.recent = [...state.recent.slice(-127), key];
         const history = state.details;
         const today = getDay(history, at);
-        if (floor || reroll || count) history.chatted[dateKey(at)] = true;
+        if (floor === 'userFloors') history.chatted[dateKey(at)] = 'sent';
+        else if (floor || reroll || count) history.chatted[dateKey(at)] ??= true;
         if (floor) {
             add(floor, 1);
             today[floor]++;
@@ -204,7 +243,10 @@ export function apply(state, change) {
         }
         addFacts(today, change, at);
         addFacts(history.all, change, at);
+        // 去重仍只做一次，留给下次合并的增量不需要事件键。
+        if (state.local) apply(state.local,{ ...change, at, key:undefined }, true);
     }
+    if (!localOnly) awardStamps(state, dateKey(at), { ...change, at });
     state.revision++;
     return true;
 }

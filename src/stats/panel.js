@@ -1,3 +1,5 @@
+import { createAlbum } from '../stamps/panel.js';
+import { transfer } from './transfer.js';
 import { dateKey } from '../data/statistics.js';
 import { makePicture } from './picture.js';
 import { statsStyle } from './style.js';
@@ -60,7 +62,8 @@ const template = `
 <dialog aria-labelledby="stats-title">
  <div class="wrap">
   <header>
-   <button class="circle back" aria-label="返回小记" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button><div class="title"><h1 id="stats-title">聊天小记</h1><span class="sample" hidden>示例</span></div>
+   <button class="circle back" aria-label="返回聊天小记" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5 8 12l7 7"/></svg></button><div class="title"><h1 id="stats-title">聊天小记</h1><span class="sample" hidden>示例</span></div>
+   <button class="album-link">邮票册</button>
    <button class="save" aria-label="匿名存图" title="存一张不带名字和头像的图片">${icon('picture')}存图</button>
    <div class="seg" role="group" aria-label="统计范围"><button data-period="all" aria-pressed="true">累计</button><button data-period="today" aria-pressed="false">今天</button></div>
    <button class="circle close" aria-label="关闭统计页" autofocus>${icon('close')}</button>
@@ -117,6 +120,10 @@ const template = `
      </dl>
      <div class="subtle footnote"><span id="record"></span><span id="quality"></span></div>
     </section>
+    <section class="card transfer">
+     <button class="export-counts">导出数据</button><button class="import-counts">导入数据</button>
+     <small>备份只含数字、日期和匿名编号，不含聊天内容。</small>
+    </section>
    </div>
    <div class="picture" hidden>
     <img alt="不含角色名、头像和对话的聊天小记">
@@ -166,7 +173,7 @@ function face(el, name, url) {
     el.append(image);
 }
 
-export function createStats({ source, people, flush, clear, dark, preview = false, notice = () => '' }) {
+export function createStats({ source, people, flush, clear, saveCounts, dark, preview = false, notice = () => '' }) {
     const host = document.createElement('div');
     host.id = 'little-study-stats';
     const root = host.attachShadow({ mode: 'open' });
@@ -177,6 +184,18 @@ export function createStats({ source, people, flush, clear, dark, preview = fals
         const node = $(selector);
         if (node.textContent !== String(value)) node.textContent = value;
     };
+    const album = createAlbum({source,saveCounts,dark,flush});
+    album.bind($('.album-link'));
+    function attachAlbum(before) {
+        const journal = document.querySelector('#little-study-pet-settings .pet-journal');
+        if (!journal || journal.querySelector('.album-link')) return;
+        const button = document.createElement('button');
+        button.className = 'album-link';
+        button.type = 'button';
+        button.textContent = '邮票册';
+        journal.append(button);
+        album.bind(button,before);
+    }
     const modal = $('dialog'),
         scroll = $('.scroll');
     const tabs = [...root.querySelectorAll('[data-period]')];
@@ -363,9 +382,10 @@ export function createStats({ source, people, flush, clear, dark, preview = fals
         $('.stats').hidden = !basic;
         $('footer').hidden = save;
         $('#more').setAttribute('aria-expanded', String(info));
-        text('#more span', info ? '返回小记' : '怎么统计的');
+        text('#more span', info ? '返回聊天小记' : '怎么统计的');
         text('h1', info ? '统计说明' : save ? '匿名存图' : '聊天小记');
         $('.seg').hidden = !basic;
+        $('.album-link').hidden = !basic;
         $('.save').hidden = !basic;
         $('.back').hidden = basic;
         scroll.scrollTop = basic ? returnTo : 0;
@@ -407,7 +427,7 @@ export function createStats({ source, people, flush, clear, dark, preview = fals
         );
     }
     function open() {
-        if (modal.open) return;
+        if (modal.open) return true;
         release();
         catalog = people();
         modal.classList.toggle('dark', dark());
@@ -415,11 +435,15 @@ export function createStats({ source, people, flush, clear, dark, preview = fals
         byOutput = false;
         view('summary');
         modal.showModal();
+        const received = source.getStamps();
+        if (!received['24'] || !received['48'])
+            Promise.resolve(saveCounts({ stampEvent:'journal', at:Date.now() })).catch(() => {});
         draw();
         scroll.scrollTop = 0;
         stop = source.subscribe(refresh);
         rollover();
         void flush?.();
+        return modal.open;
     }
     function release() {
         stop?.();
@@ -470,8 +494,8 @@ export function createStats({ source, people, flush, clear, dark, preview = fals
         text(
             '#erase-body',
             preview
-                ? '只清空本页的示例数字。猫窝和打孔余数会保留，刷新后示例数据会恢复。'
-                : '本浏览器里当前酒馆账号的全部统计都会清空，无法撤销。聊天记录、猫窝和打孔余数会保留。',
+                ? '只清空本页的示例数字和邮票。猫窝和打孔进度会保留，刷新后示例数据会恢复。'
+                : '本浏览器里当前酒馆账号的全部统计和邮票都会清空，无法撤销。聊天记录、猫窝和打孔进度会保留。',
         );
         erase.showModal();
         cancel.focus();
@@ -499,5 +523,10 @@ export function createStats({ source, people, flush, clear, dark, preview = fals
             text('.confirm', '确认清空');
         }
     };
-    return { open, askClear };
+    const files=transfer(root, {source,flush,saveCounts,dark,preview,updated(){
+        picked=-1;
+        if (modal.open) draw();
+        else open();
+    }});
+    return { open, askClear, attachAlbum, ...files };
 }

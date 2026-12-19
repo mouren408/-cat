@@ -1,3 +1,4 @@
+import { lastMessage } from './messages.js';
 import { clamp, makeLane } from './motion.js';
 
 const rect = (node) => {
@@ -29,7 +30,7 @@ function cursorPoint(row, area) {
         end.right > area.right
     )
         return null;
-    return { x: clamp(end.right + 6, area.left + 6, area.right - 6), y: end.bottom - 3 };
+    return { x: clamp(end.right + 6, area.left + 6, area.right - 6), y: Math.max(area.top + 3, end.bottom - 3) };
 }
 
 // 只比较插入点的序号。浏览器给出 textarea 内部坐标时，先找行，再找这一行的光标。
@@ -40,28 +41,43 @@ function caretX(field, box) {
     if (cursor == null) return null;
     const css = getComputedStyle(field);
     const font = parseFloat(css.fontSize) || 16;
-    const line = parseFloat(css.lineHeight) || font * 1.35;
     const left = box.left + (parseFloat(css.paddingLeft) || 0) + field.clientLeft;
     const right = box.right - (parseFloat(css.paddingRight) || 0) - field.clientLeft;
-    const top = box.top + (parseFloat(css.paddingTop) || 0) + field.clientTop;
     if (document.caretPositionFromPoint && right > left + 2 && css.direction !== 'rtl') {
         const hit = (x, y) => {
             const pos = document.caretPositionFromPoint(x, y);
             return pos?.offsetNode === field ? pos : null;
         };
-        const rows = Math.max(1, Math.ceil((box.bottom - top) / line));
-        const center = (row) => clamp(top + (row + 0.5) * line - field.scrollTop % line, box.top + 2, box.bottom - 2);
-        let first = 0, last = rows - 1;
-        while (first < last) {
-            const mid = (first + last + 1) >> 1;
-            const start = hit(left + 1, center(mid));
-            if (start && start.offset <= cursor) first = mid;
-            else last = mid - 1;
+        // normal 行高、半行滚动都不能按行号乘一个估值。用可见区整像素
+        // 二分，找最靠下且行首插入点没有超过光标的那一行。
+        let top = Math.ceil(box.top + field.clientTop + 1);
+        let bottom = Math.floor(box.bottom - field.clientTop - 1);
+        let rowStart = -1, firstY = top;
+        while (top <= bottom) {
+            const mid = (top + bottom) >> 1;
+            const start = hit(left + 1, mid);
+            if (!start || start.offset > cursor) bottom = mid - 1;
+            else {
+                // 软换行两边的序号相同，行首的 getClientRect 可能指回上一行末尾。
+                // 保留实际命中这行的高度，避开行间的半个像素。
+                if (start.offset !== rowStart) firstY = mid;
+                rowStart = start.offset;
+                top = mid + 1;
+            }
+        }
+        const y = Math.floor((firstY + top - 1) / 2);
+        if (rowStart === cursor) {
+            // 末行下方的留白会在任意横坐标命中文本末端，不要把行尾当成下一行行首。
+            const start = hit(left + 1, y);
+            const bounds = start?.getClientRect?.();
+            if (!bounds?.height) return left;
+            if (bounds.bottom <= y && hit(right - 1, y)?.offset > rowStart) return left;
+            return clamp(bounds.left, left, right);
         }
         let lo = left, hi = right;
         for (let i = 0; i < 11; i++) {
             const x = (lo + hi) / 2;
-            const at = hit(x, center(first));
+            const at = hit(x, y);
             if (!at) break;
             if (at.offset === cursor) {
                 const bounds = at.getClientRect?.();
@@ -77,7 +93,7 @@ function caretX(field, box) {
     return left + (css.direction === 'rtl' ? width - col % width : col % width);
 }
 
-export function createLayout(settings, changed, host) {
+export function createLayout(settings, changed) {
     const byId = (id) => document.getElementById(id);
     let chat, form, field, cache, task, timer, scrolling;
     let dirty = true,
@@ -88,14 +104,11 @@ export function createLayout(settings, changed, host) {
     }
     function schedule() {
         if (timer || document.hidden || !settings.visible) return;
-        timer = setTimeout(
-            () => {
-                timer = null;
-                invalidate();
-                changed();
-            },
-            Math.max(0, 85 - (performance.now() - last)),
-        );
+        timer = setTimeout(() => {
+            timer = null;
+            invalidate();
+            changed();
+        }, Math.max(0, 85 - (performance.now() - last)));
     }
     // 滚动不搬动猫，也不读取消息矩形。追光标时才在滚动结束后更新目标。
     function scroll() {
@@ -105,13 +118,41 @@ export function createLayout(settings, changed, host) {
     }
     const resize = new ResizeObserver(schedule);
     const attrs = new MutationObserver(schedule);
+    // 平时只守着三处布局节点及其祖先的替换。追光标时才听聊天区的排版变化。
+    let watched, following;
+    const output = new MutationObserver(schedule);
+    const structure = new MutationObserver(records => {
+        if (watched && !records.some(r => Array.from(r.removedNodes).some(node => watched.has(node)))) return;
+        watched = null;
+        schedule();
+    });
     function observe() {
         const nodes = [byId('chat'), byId('send_form'), byId('send_textarea')];
-        if (chat === nodes[0] && form === nodes[1] && field === nodes[2]) return;
+        const target = task?.output ? nodes[0] : null;
+        if (target !== following) {
+            output.disconnect();
+            following = target;
+            if (following) output.observe(following, { subtree: true, childList: true, characterData: true });
+        }
+        if (watched && chat === nodes[0] && form === nodes[1] && field === nodes[2]) return;
         chat?.removeEventListener('scroll', scroll);
         [chat, form, field] = nodes;
         attrs.disconnect();
         resize.disconnect();
+        structure.disconnect();
+        if (nodes.every(Boolean)) {
+            watched = new Set();
+            for (let node of nodes) {
+                while (node.parentElement && !watched.has(node)) {
+                    watched.add(node);
+                    structure.observe(node.parentElement, { childList: true });
+                    node = node.parentElement;
+                }
+            }
+        } else {
+            watched = null;
+            structure.observe(document.documentElement, { subtree: true, childList: true });
+        }
         chat?.addEventListener('scroll', scroll, { passive: true });
         for (const node of [document.documentElement, document.body, byId('sheld'), ...nodes]) {
             if (node)
@@ -119,33 +160,34 @@ export function createLayout(settings, changed, host) {
         }
         for (const node of nodes) if (node) resize.observe(node);
     }
-    const structure = new MutationObserver((records) => {
-        if (
-            !chat?.isConnected ||
-            !form?.isConnected ||
-            !field?.isConnected ||
-            (task?.output && records.some(({ target }) => target !== host && chat.contains(target)))
-        )
-            schedule();
-    });
-    structure.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
-    window.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('resize', schedule);
-    window.visualViewport?.addEventListener('scroll', schedule);
+    function viewport() {
+        const v = window.visualViewport;
+        const left = v?.offsetLeft || 0, top = v?.offsetTop || 0;
+        return { left, top, right: left + (v?.width || innerWidth), bottom: top + (v?.height || innerHeight) };
+    }
+    function resizeView() {
+        if (document.hidden || !settings.visible) return;
+        // 真转屏时，哪怕零毫秒的计时器也可能晚于下一次绘制。新可见区只处理一次。
+        const view = viewport();
+        if (cache && Object.keys(view).every(key => view[key] === cache.view[key])) return;
+        clearTimeout(timer);
+        timer = null;
+        invalidate();
+        changed(true);
+    }
+    window.addEventListener('resize', resizeView);
+    window.visualViewport?.addEventListener('resize', resizeView);
+    window.visualViewport?.addEventListener('scroll', resizeView);
 
     function measure() {
         last = performance.now();
         observe();
-        const v = window.visualViewport;
-        const left = v?.offsetLeft || 0,
-            top = v?.offsetTop || 0;
-        const width = v?.width || innerWidth,
-            height = v?.height || innerHeight;
-        const right = left + width,
-            bottom = top + height;
-        const view = { left, right, top, bottom };
-        const bar = rect(form) || rect(field);
-        const input = rect(field) || bar;
+        const view = viewport();
+        const { left, top, right, bottom } = view;
+        const width = right - left, height = bottom - top;
+        const fieldBox = rect(field);
+        const bar = rect(form) || fieldBox;
+        const input = fieldBox || bar;
         const size = Math.min(
             (clamp(innerWidth * 0.125, 64, 96) * settings.scale) / 100,
             width * 0.31,
@@ -155,51 +197,81 @@ export function createLayout(settings, changed, host) {
         const gap = size * 0.56;
         const floor = bottom - size * 0.1;
         const ceiling = top + size * 0.92;
-        const ground = clamp((bar && overlap(view, bar) ? bar.top : bottom) - size * 0.1, ceiling, floor);
+        // 坐标保留在可见屏幕内。只有落在输入栏上的点才跟着输入栏走。
+        function visiblePoint(point) {
+            const x = clamp(point.x, left + size * 0.54, right - size * 0.54);
+            const y = clamp(point.y, ceiling, floor);
+            return x === point.x && y === point.y ? point : { ...point, x, y };
+        }
+        const visibleBar = bar && overlap(view, bar);
+        const ground = clamp((visibleBar ? bar.top : bottom) - size * 0.1, ceiling, floor);
+        // MovingUI 的表单不一定在屏幕中央。只在真正可见、两边都放得下猫的位置落脚。
+        function span(box, margin = gap, exclude) {
+            if (!box || !overlap(box, view)) return null;
+            let min = Math.max(left, box.left) + margin;
+            let max = Math.min(right, box.right) - margin;
+            if (exclude) {
+                if (exclude.left + exclude.right > min + max) max = Math.min(max, exclude.left - margin);
+                else min = Math.max(min, exclude.right + margin);
+            }
+            return min <= max ? { min, max } : null;
+        }
+        const screen = { min: left + gap, max: right - gap };
+        const sill = span(bar) || screen;
         const nest =
             Number.isFinite(settings.home?.x) && Number.isFinite(settings.home?.y)
                 ? { x: left + width * settings.home.x, y: top + height * settings.home.y }
-                : { x: input ? input.left + size * 0.51 : right - gap, y: ground };
+                : { x: input ? input.left + size * 0.51 : right - gap, y: ground, ground: true };
         const want = spot || nest;
+        // 主题可能先拆掉输入栏、下一轮排版再挂回。沿用原来的支点，
+        // 不把暂时缺失的输入框当成移到了屏幕最右侧。
+        const replacing = !visibleBar || !fieldBox;
+        const saved = want.ground && replacing ? cache?.home : null;
+        const limits = want.ground && !saved ? sill : screen;
+        const targetX = want.fraction == null ? want.x : sill.min + want.fraction * (sill.max - sill.min);
         // 手动放下的坐标只受可见视口限制。即使消息重新排版、滚走，落点也不依附消息节点。
         const home = {
-            x: clamp(want.x, left + gap, right - gap),
-            y: clamp(want.ground ? ground : want.y, ceiling, floor),
+            x: clamp(saved?.x ?? targetX, limits.min, limits.max),
+            y: clamp(saved?.y ?? (want.ground ? ground : want.y), ceiling, floor),
             left,
             right,
             size,
         };
         function destination(mode, from) {
             const roaming = settings.skin !== 'dango' && (mode === 'walk' || mode === 'ledge');
-            const room = Math.min(from.x - left, right - from.x);
+            const onBar = Math.abs(from.y - ground) < 1;
+            const path = onBar ? sill : screen;
+            const room = Math.min(from.x - path.min, path.max - from.x);
             const direction =
                 roaming && room > size * 1.75
                     ? Math.random() < 0.5
                         ? 1
                         : -1
-                    : from.x < left + width / 2
+                    : from.x < (path.min + path.max) / 2
                       ? 1
                       : -1;
             const stride = roaming
                 ? Math.min(width * 0.46, size * (1.45 + Math.random() * 2.45))
                 : size * (0.95 + Math.random() * (width < 600 ? 0.95 : 1.8));
-            const x = clamp(from.x + stride * direction, left + gap, right - gap);
+            const x = clamp(from.x + stride * direction, path.min, path.max);
+            const landing = { x: clamp(x, sill.min, sill.max), y: ground, ground: true };
             if (mode === 'ledge' || (mode === 'doze' && Math.random() < 0.44)) {
                 // 只在自主起跳前看附近几条消息的上沿，落下后仍用屏幕坐标。
                 const ledges = [];
-                if (roaming && Math.abs(from.y - ground) > size * 0.4)
-                    ledges.push({ x, y: ground, ground: true });
-                let row = chat?.querySelector('.mes.last_mes') || chat?.lastElementChild;
+                if (roaming && Math.abs(from.y - ground) > size * 0.4) ledges.push(landing);
+                const area = rect(chat);
+                let row = lastMessage(chat);
                 for (let i = 0; row && i < (width < 600 ? 4 : 8); i++, row = row.previousElementSibling) {
                     if (!row.matches('.mes')) continue;
                     const edge = rect(row);
+                    const range = span(edge);
                     if (
-                        edge &&
-                        edge.top >= ceiling &&
-                        edge.top < ground &&
+                        range &&
+                        edge.top >= Math.max(ceiling + 2, area?.top ?? top) &&
+                        edge.top < Math.min(ground, area?.bottom ?? bottom) &&
                         Math.abs(edge.top - from.y) > size * 0.4
                     ) {
-                        const perch = { x, y: edge.top - 2 };
+                        const perch = { x: clamp(x, range.min, range.max), y: edge.top - 2 };
                         if (!roaming) return perch;
                         ledges.push(perch);
                     }
@@ -210,27 +282,28 @@ export function createLayout(settings, changed, host) {
                 }
             }
             if (mode === 'away' || mode === 'walk')
-                return { x, y: from.y, ground: Math.abs(from.y - ground) < 1 };
-            return { x, y: ground, ground: true };
+                return { x, y: from.y, ground: onBar };
+            return landing;
         }
         // 脚底在表单边沿，只有探出的下巴和小爪越过这条线。发送按钮单独留出整块。
         const sendBox = rect(byId('send_but'));
         const pad = size * 0.54;
-        let min = Math.max(left, input?.left ?? left) + pad;
-        let max = Math.min(right, input?.right ?? right) - pad;
-        if (sendBox) {
-            if (sendBox.left + sendBox.width / 2 > (min + max) / 2) max = Math.min(max, sendBox.left - pad);
-            else min = Math.max(min, sendBox.right + pad);
-        }
-        const ledge = {
-            y: bar && overlap(view, bar) && min <= max ? clamp(bar.top, ceiling, floor) : ground,
-            min: min <= max ? min : left + gap,
-            max: min <= max ? max : right - gap,
+        const perch = span(input, pad, sendBox) || span(bar, pad, sendBox);
+        // 换栏期间不能再去旧输入框量光标。保留上次探头的范围，键盘收放时仍按可见区裁剪。
+        const previous = replacing && cache?.ledge;
+        const ledge = previous ? {
+            min: clamp(previous.min, screen.min, screen.max),
+            max: clamp(previous.max, screen.min, screen.max),
+            y: clamp(previous.y, ceiling, floor),
+            cursor: () => null,
+        } : {
+            y: visibleBar && perch ? clamp(bar.top, ceiling, floor) : ground,
+            ...(perch || sill),
             cursor: () => caretX(field, input) ?? home.x,
         };
         // 只在选落脚点时量一次翻页键。靠近原处歇脚，给左右箭头留出点击范围。
         function nearby(point) {
-            const row = chat?.querySelector('.mes.last_mes') || chat?.lastElementChild;
+            const row = lastMessage(chat);
             const prev = rect(row?.querySelector('.swipe_left'));
             const next = rect(row?.querySelector('.swipe_right'));
             const across = (r) => r && r.bottom > point.y - size * 0.72 && r.top < point.y + size * 0.1;
@@ -242,8 +315,11 @@ export function createLayout(settings, changed, host) {
         const info = {
             nearby,
             ledge,
+            sill,
+            ground,
             home,
             view,
+            visiblePoint,
             chat,
             top,
             destination,
@@ -253,7 +329,7 @@ export function createLayout(settings, changed, host) {
         if (!task) return info;
 
         // 道具的活动范围只取决于窗口、输入栏和末条消息的宽度。
-        const tail = chat?.querySelector('.mes.last_mes') || chat?.querySelector('.mes:last-of-type');
+        const tail = lastMessage(chat);
         const row = rect(tail);
         const anchor = row && overlap(row, view) ? row : bar || rect(chat);
         const usable = anchor && Math.min(right, anchor.right) - Math.max(left, anchor.left) > 2.5 * size;
@@ -284,11 +360,28 @@ export function createLayout(settings, changed, host) {
                 desk.cursor = cursor;
             } else if (cursor) desk = seat(cursor.x, cursor.y + size * 0.87, 1.75, 0.96);
         }
-        return { ...info, work, track, desk };
+        // 已经落掌后只把原来的印子收进可见区。光标被键盘盖住时不要改去栏中央。
+        const stampAt = point => seat(point.x, point.y, 1.75, 0.96);
+        function watchAt(point) {
+            // 锁住的一扑最多前后挪 54/240 猫宽。边沿还要留半个身位，光点跟爪一起移。
+            const x = clamp(point.x, left + size * 0.74, right - size * 0.74);
+            const y = clamp(point.y, ceiling, floor);
+            const ratio = size / point.size;
+            const cursor = point.cursor && {
+                x: x + (point.cursor.x - point.x) * ratio,
+                y: y + (point.cursor.y - point.y) * ratio,
+            };
+            return { x, y, left, right, cursor, size };
+        }
+        return { ...info, work, track, desk, stampAt, watchAt };
     }
     return {
         stay(point) {
             spot = point && { x: point.x, y: point.y, ground: point.ground };
+            // 只有在输入栏上歇脚才跟着栏移动。玩家拎走或自己选窝后仍按屏幕定位。
+            const sill = cache?.sill;
+            if (point?.ground && sill && sill.max > sill.min)
+                spot.fraction = clamp((point.x - sill.min) / (sill.max - sill.min));
             invalidate();
         },
         invalidate,
@@ -303,6 +396,8 @@ export function createLayout(settings, changed, host) {
         clear() {
             clearTimeout(scrolling);
             clearTimeout(timer);
+            output.disconnect();
+            following = null;
             timer = task = cache = null;
             invalidate();
         },
