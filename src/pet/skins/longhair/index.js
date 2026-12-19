@@ -16,7 +16,7 @@ export function createLonghair(root, breed, sampleBook) {
     const ref = sampleBook || installBook(root, breed === 'ragdoll');
     const svg = root.querySelector('.studio');
     // 两种花色共用同一副骨架。换色时保留原画、呼吸时钟和脚下的道具。
-    let paper, lastPrint;
+    let paper, lastPrint, probe;
     function recolor(next) {
         if (next !== 'ragdoll' && next !== 'chinchilla') return false;
         svg.classList.toggle('rag', next === 'ragdoll');
@@ -52,7 +52,9 @@ export function createLonghair(root, breed, sampleBook) {
     const page = pages(ref, root, !sampleBook && parts.layer);
     function redraw(s, stroke, point, size) {
         if (!sampleBook) lastPrint = [s, stroke, point, size];
-        const { pose, ink } = s;
+        const { pose } = s;
+        // 只跳过取补间画稿这一步，保留转身路径、原画停留时间和脚底位移。
+        const ink = breed === 'ragdoll' && probe?.flags.snap ? null : s.ink;
         const href = ref(pose, stroke);
         const dark = sampleBook ? document.body.classList.contains('dark') : root.host.hasAttribute('data-dark');
         const x = ((s.gaze || 0) * 3.6).toFixed(2), y = ((s.gazeY || 0) * 2.6).toFixed(2);
@@ -66,6 +68,7 @@ export function createLonghair(root, breed, sampleBook) {
         const mid = ink && page(ink.from, ink.to, ink.t, fast && ((data, up) => {row = data; peek = up;}));
         const direct = !sampleBook && mid?.startsWith('#ink-');
         const id = mid || href;
+        if (breed === 'ragdoll') probe?.draw?.(id, feet.point(), size);
         if (!sampleBook && mid && !direct) ref(mid.slice(1), 0);
         const bitmap = fast && paper.draw(id, row, row ? null : root.getElementById(id.slice(1)),
             size, dark, +x, (row ? peek : id.startsWith('#peek')) ? 1 : +y, point, s);
@@ -249,7 +252,7 @@ export function createLonghair(root, breed, sampleBook) {
             if (document.hidden || !svg.isConnected || root.host.hidden) return;
             // 主流程已经约好这一帧，就让它用最新的目标先画。否则旧位置先消耗掉
             // 本帧的时间，真正在走的脚只能用剩下的 0 ms，越走越落后。
-            if (tick !== undefined && framePending?.()) {
+            if (tick !== undefined && framePending?.(tick)) {
                 tween = requestAnimationFrame(move);
                 return;
             }
@@ -438,9 +441,10 @@ export function createLonghair(root, breed, sampleBook) {
         entry: name => scenes[name]?.[0][0],
         sleepStart: () => sleepStart(poseOnScreen),
         prepare,
-        bindFrame(onStep, pending) {
+        bindFrame(onStep, pending, diagnostics) {
             followButton = onStep;
             framePending = pending;
+            probe = diagnostics;
         },
         rebase: feet.rebase,
         arrived: feet.arrived,

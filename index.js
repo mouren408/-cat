@@ -1,5 +1,6 @@
 import * as chatCompletion from '../../../openai.js';
 import { getCurrentUserHandle } from '../../../user.js';
+import { probe } from './src/probe/link.js';
 import { mountPet, isDark } from './src/pet/index.js';
 import { observeHand } from './src/stamps/hand.js';
 import { observeDie } from './src/stamps/die.js';
@@ -31,6 +32,8 @@ async function init() {
     if (document.getElementById('little-study-pet')) return;
     const ctx = SillyTavern.getContext();
     ctx.extensionSettings.littleStudy ??= {};
+    // 启动小检查时才查本扩展的本地清单，不依赖用户安装时起的目录名。
+    probe.version = () => ctx.getExtensionManifest?.(decodeURIComponent(new URL('.', import.meta.url).pathname.split('/').at(-2)))?.version;
     const promptCount = () => chatCompletion.promptManager?.tokenUsage;
     let note = '正在读取本机统计…';
     const ready = openStorage(getCurrentUserHandle(), publish)

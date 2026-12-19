@@ -130,3 +130,15 @@
 #little-study-pet-settings .pet-clear { padding-inline:1em; font-size:.86em; }
 #little-study-pet-settings .pet-motion[hidden] { display:none; }
 #little-study-pet-settings .pet-line .pet-reply { width:7.5em; max-width:52%; }
+
+#little-study-pet-settings .probe-body { display:grid; gap:.65em; min-width:0; }
+#little-study-pet-settings .probe-body[hidden],
+#little-study-pet-settings .probe-body button[hidden] { display:none; }
+#little-study-pet-settings .probe-body fieldset {
+    min-width:0; margin:0; padding:.15em .75em .35em;
+    border:1px solid #a1908f77; border-radius:12px;
+}
+#little-study-pet-settings .probe-body legend { font-size:.85em; padding:0 .3em; }
+#little-study-pet-settings .probe-start {
+    background-color:#ed985b33; border-color:#e2966180; font-weight:600;
+}

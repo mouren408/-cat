@@ -83,9 +83,9 @@ const petal = line('currentColor','M0 -4C-13 -15 1 -26 4 -15S-2 -8 0 -4Z',.53);
 const rosette = ring(32,petal) + ring(16,dot(0,-11,.65,'currentColor'));
 const target = line('currentColor','M-7 0H7M0 -7V7M-4 0a4 4 0 1 1 8 0a4 4 0 1 1 -8 0',.68);
 const ribbon = repeat(7,i=>at(0,i*1.35,line('currentColor','M0 0Q10 -10 20 0T40 0',.48)));
-function patterns() {
+function patterns(plain) {
     return `<pattern id="pulp" patternUnits="userSpaceOnUse" width="152" height="152">
-        ${texture() ? `<image width="152" height="152" href="${grain}"/>` : ''}
+        ${!plain && texture() ? `<image width="152" height="152" href="${grain}"/>` : ''}
     </pattern>
     <pattern id="screen" patternUnits="userSpaceOnUse" width="3.35" height="3.35" patternTransform="rotate(27)">
         ${dot(.85,.85,.69,'#30180e47')}${dot(2.5,2.5,.55,'#ffedb74f')}
@@ -143,13 +143,13 @@ function impression(date, finish) {
     </g>`;
 }
 
-export function plates() {
-    return `<svg aria-hidden="true" width="0" height="0" style="position:absolute">${paperDefs()}</svg>`;
+export function plates(plain = false) {
+    return `<svg aria-hidden="true" width="0" height="0" style="position:absolute">${paperDefs(plain)}</svg>`;
 }
 
-export function paperDefs() {
+export function paperDefs(plain = false) {
     return `<defs>
-        ${patterns()}${register}
+        ${patterns(plain)}${register}
         <mask id="dry" maskUnits="userSpaceOnUse" x="-48" y="-48" width="165" height="96">
             ${box(-48,-48,165,96,'#dbdbdb')}
             ${box(-48,-48,165,96,'url(#pulp)')}

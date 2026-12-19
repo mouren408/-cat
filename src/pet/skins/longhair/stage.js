@@ -73,7 +73,9 @@ export const stage = `
 :host([data-dark]) .rim,.dark .rim{display:inline;--edge:5px;stroke:#fff4e6}
 @keyframes longhair-breathe {44%{transform:translateY(-0.88px)}}
 @media (prefers-reduced-motion:no-preference){.studio [data-id=breath],.rag-paper canvas{animation:longhair-breathe 4.1s ease-in-out infinite}
-.studio.paused [data-id=breath]{animation-play-state:paused}}
+.studio.paused [data-id=breath],:host([data-probe-paused]) .studio [data-id=breath],
+:host([data-probe-paused]) .rag-paper canvas{animation-play-state:paused}}
+:host([data-probe-paused]) button{pointer-events:none!important}
 .toy{z-index:1;pointer-events:auto;touch-action:none;border-radius:50%;cursor:pointer}
 </style>
 <svg class="studio" viewBox="-120 -200 240 240" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">

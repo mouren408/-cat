@@ -1,3 +1,4 @@
+import { addProbe } from '../probe/panel.js';
 import { skins } from './skins/index.js';
 
 export function controls(ctx, settings, update, place, tuck, stats) {
@@ -127,6 +128,7 @@ export function controls(ctx, settings, update, place, tuck, stats) {
                   : '点「选睡窝」，再把猫拖到喜欢的位置。';
     }
     status(false, false);
+    addProbe(panel, settings);
     document.querySelector('#extensions_settings')?.append(panel);
     function showCount() {
         panel.querySelector('.pet-credit').textContent =

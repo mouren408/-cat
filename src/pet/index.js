@@ -9,6 +9,7 @@ import { clamp, ease, toss } from './motion.js';
 import { createLayout, clearZeroBlur } from './layout.js';
 import { createRhythm } from './rhythm.js';
 import { controls } from './settings.js';
+import { probe } from '../probe/link.js';
 
 export function isDark(chat) {
     const css = getComputedStyle(chat);
@@ -47,7 +48,7 @@ export async function mountPet(ctx, stats) {
         'position:absolute;left:0;top:0;border:0;margin:0;padding:0;background:transparent;cursor:pointer;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;user-select:none;border-radius:48%';
     function selectSkin() {
         const actor = skins[settings.skin].create(root);
-        actor.bindFrame?.(moveButton, () => !!frameId);
+        actor.bindFrame?.(moveButton, tick => !!frameId || !catFrame(tick), probe);
         if (actor.yarn) {
             actor.yarn.onpointerdown = (ev) => {
                 if (!ev.isPrimary || ev.button !== 0 || action?.move !== 'chase') return;
@@ -85,9 +86,19 @@ export async function mountPet(ctx, stats) {
         hiddenAt,
         burst = 0,
         lastRequest = -Infinity;
-    const enabled = () => settings.visible && !temp && !document.hidden;
+    let paused = false, nextFrame = 0;
+    const visible = () => settings.visible && !temp && !document.hidden;
+    const enabled = () => visible() && !paused;
+    // 主流程与收脚、闲时补间共用一个限频时钟。保留真实时间戳，不限页面的 rAF，
+    // 偶尔晚一帧也不补画欠下的格子。1.5 ms 余量兼容取整的 16/17 ms 间隔。
+    function catFrame(now) {
+        if (skin !== 'ragdoll' || !probe.flags.fps30) return true;
+        if (now + 1.5 < nextFrame) return false;
+        nextFrame = (nextFrame && now - nextFrame < 16 ? nextFrame : now) + 1000 / 30;
+        return true;
+    }
     const layout = createLayout(settings, reposition);
-    const syncPanels = clearZeroBlur(() => enabled() && skin === 'ragdoll');
+    const syncPanels = clearZeroBlur(() => visible() && skin === 'ragdoll');
     // 顶层弹窗可能在另外两个影子根中。拖动镭射时不要让猫对票面下的手作反应，
     // 也不要在每个 pointermove 上遍历整个酒馆去找 :modal。
     const dialogs = document.getElementsByTagName('dialog');
@@ -175,8 +186,7 @@ export async function mountPet(ctx, stats) {
     function wake() {
         if ((action || drag) && !frameId && enabled()) frameId = requestAnimationFrame(frame);
     }
-    function clear() {
-        settling = false;
+    function stopMotion() {
         leaveHand();
         voice.getAnimations().forEach(animation => animation.cancel());
         gestures.cancel();
@@ -186,6 +196,10 @@ export async function mountPet(ctx, stats) {
         clearTimeout(peekTimer);
         rhythm.stop();
         cat.pause?.();
+    }
+    function clear() {
+        settling = false;
+        stopMotion();
         cat.hideDie();
         cat.hurry?.(false);
         pending = action = drag = null;
@@ -193,13 +207,13 @@ export async function mountPet(ctx, stats) {
     function reset(touch = true, first = false, reason = '') {
         clear();
         ui.status(placing, temp);
-        host.hidden = !enabled();
+        host.hidden = !visible();
         syncPanels();
         anchor = null;
         delete host.dataset.busy;
         if (touch) rhythm.touch();
         sleeping = rhythm.asleep();
-        if (host.hidden) {
+        if (host.hidden || paused) {
             phase(null);
             layout.clear();
             return;
@@ -975,6 +989,7 @@ export async function mountPet(ctx, stats) {
     }
     function frame(now) {
         frameId = 0;
+        if (!catFrame(now)) return wake();
         if (drag && !action?.airborne) return inHand(now);
         const a = action;
         const map = scene();
@@ -1528,11 +1543,13 @@ export async function mountPet(ctx, stats) {
                 skin = settings.skin;
                 syncPanels();
                 if (cat.recolor?.(skin)) {
+                    syncProbe();
                     labelButton();
                     return;
                 }
                 cat.pause?.();
                 cat = selectSkin();
+                syncProbe();
                 reset();
             }
             if (!settings.visible || (host.hidden && !temp)) {
@@ -1709,10 +1726,26 @@ export async function mountPet(ctx, stats) {
             hiddenAt = undefined;
         }
     });
-    reset(true, true);
-    reposition();
-    // 单文件预览可以直接试日常动作，仍走同一套选位、打断和作息逻辑。
-    return (move) => {
+    function syncProbe() {
+        nextFrame = 0;
+        const freeze = skin === 'ragdoll' && probe.flags.pause;
+        if (freeze === paused) return;
+        paused = freeze;
+        host.toggleAttribute('data-probe-paused', paused);
+        button.disabled = paused;
+        if (paused) {
+            // 保留刚画出的姿势、工作和道具，也不切换宿主滤镜。计数仍走原来的事件。
+            stopMotion();
+            drag = null;
+        } else if (visible()) {
+            if (!action) return reset(false);
+            action.last = null;
+            layout.invalidate();
+            reposition();
+        }
+    }
+    // 小检查和单文件预览共用正常的选位、打断和作息逻辑。
+    function tryMove(move) {
         const free = move === 'noticeButterfly';
         if (free) move = 'butterfly';
         if ((!cat.entry?.(move) && !['walk', 'dash', 'ledge', 'chase', 'doze'].includes(move)) || action?.job || drag || placing || !enabled())
@@ -1720,5 +1753,15 @@ export async function mountPet(ctx, stats) {
         rhythm.touch();
         sleeping = false;
         play(move, { scripted: !free });
+    }
+    probe.catChanged = syncProbe;
+    probe.walk = () => {
+        if (skin !== 'ragdoll' || !enabled() || action?.job || action?.onLand?.job ||
+            drag || placing || gestures.pressed()) return false;
+        if (action?.move !== 'walk' && action?.move !== 'hop') tryMove('walk');
+        return true;
     };
+    reset(true, true);
+    reposition();
+    return tryMove;
 }

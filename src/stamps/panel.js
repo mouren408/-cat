@@ -4,6 +4,7 @@ import { postmark, mascot } from './art.js';
 import { plates, pane, print, picture } from './press.js';
 import { film, reflect } from './foil.js';
 import { albumStyle } from './style.js';
+import { probe } from '../probe/link.js';
 
 const icons = {
     back:'M15 5L8 12L15 19', next:'M9 5L16 12L9 19', down:'M5 9L12 16L19 9',
@@ -66,7 +67,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
     const book = $('.album'), detail = $('.detail'), leaf = $('.leaf');
     const entries = [], presented = new Set();
     const paper = paperCache();
-    let releaseLight;
+    let releaseLight, trial;
     let page = 0, theme, data, active, start, scheduled;
 
     // 共用一只手动双骰盘。用同一个按钮保留本局落定的骰面，合册即清。
@@ -98,7 +99,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
     }
     function light(surface) {
         releaseLight?.();
-        releaseLight=reflect(surface);
+        releaseLight=probe.flags.plain ? null : reflect(surface);
     }
     function bind(button, before) {
         entries.push(button);
@@ -106,6 +107,10 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         notify();
     }
     function notify() {
+        if (trial) {
+            trial.changed = true;
+            return;
+        }
         data = source.getStamps();
         const unread = Object.values(data).some(item => !item.seen);
         for (const button of entries) {
@@ -119,6 +124,24 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         $('.theme').title = black ? '换浅色封皮' : '换黑色封皮';
         $('.theme').setAttribute('aria-pressed',black);
     }
+    function loadPlates() {
+        book.querySelector('svg[width="0"]')?.remove();
+        book.insertAdjacentHTML('afterbegin',plates(probe.flags.plain));
+    }
+    function layer() {
+        probe.layer?.(detail.open ? detail : book.open ? book : null);
+    }
+    // 只在对照开关变化时重建纸面。停用小检查时，同样恢复底图、纸纹和触摸反光。
+    function syncEffects() {
+        const off = probe.flags.plain;
+        if (book.classList.contains('no-fx') === off) return;
+        for (const dialog of [book,detail]) dialog.classList.toggle('no-fx',off);
+        if (!book.open) return;
+        paper.clear();
+        loadPlates();
+        draw();
+        if (detail.open) light($('.big,.whole'));
+    }
     function open() {
         if (book.open) return;
         // 酒馆已关闭模糊时，邮票册不单独给全屏再加 5px。独立小样的桌面是实色渐变，
@@ -129,14 +152,15 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         const desk = css.getPropertyValue('--album-desk').trim();
         book.classList.toggle('plain', plain || !!desk);
         detail.classList.toggle('plain', plain);
-        notify();
+        if (!trial) notify();
         applyTheme();
-        void flush?.();
-        book.querySelector('svg[width="0"]')?.remove();
-        book.insertAdjacentHTML('afterbegin',plates());
+        if (!trial) void flush?.();
+        syncEffects();
+        loadPlates();
         draw();
         book.showModal();
-        if (!data['48']) Promise.resolve(saveCounts({stampEvent:'album',at:Date.now()})).catch(()=>{});
+        layer();
+        if (!trial && !data['48']) Promise.resolve(saveCounts({stampEvent:'album',at:Date.now()})).catch(()=>{});
         turn(1);
     }
     const count = sheet => sheet.ids.filter(id=>data[id]).length;
@@ -188,7 +212,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
                 ${land ? '<span class="strike">'+postmark+'</span><i class="burst"></i>' : ''}
             </button>`;
         }).join('');
-        $('.grid').innerHTML = `<div class="pane ${sheet.finish}">${pane(sheet,page,data,delays)}${film(sheet,data)}
+        $('.grid').innerHTML = `<div class="pane ${sheet.finish}">${pane(sheet,page,data,delays)}${probe.flags.plain?'':film(sheet,data)}
             <div class="fields">${buttons}</div></div>`;
         const el = $('.pane');
         if (!detail.open) light(el);
@@ -202,14 +226,14 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
             else refresh();
         }
         $('.page').innerHTML = `<b>${no(page)}</b><span>/</span>${String(sheets.length).padStart(2,'0')}`;
-        $('.prev').disabled = !page;
-        $('.next').disabled = page === sheets.length-1;
+        $('.prev').disabled = !!trial || !page;
+        $('.next').disabled = page === (trial?.holo ?? sheets.length-1);
         $('.grid').classList.toggle('celebrate',complete && arrivals>0);
         if (current?.stamp) $('[data-stamp="'+current.stamp+'"]')?.focus({preventScroll:true});
         if (!turning && current?.index) $('nav [data-index="'+current.index+'"]')?.focus({preventScroll:true});
     }
     function turn(step) {
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (!probe.flags.plain && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
             // 版张更换时连同旧动画一起移除，常驻页不保留上一版的变换和点击区域。
             const el = $('.pane');
             // 原来的 brightness 会把阴影、蒙版和反光一起送进离屏滤镜。
@@ -230,8 +254,12 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
             if (!el.querySelector('.arrival')) paper.place(el,page,data,step,animation);
         }
     }
-    function go(index) {
+    function go(index, automatic = false) {
         if (!sheets[index] || page===index) return;
+        if (trial && !automatic) {
+            if (index !== page+1 || index > trial.holo) return;
+            trial.hooks.turn(index === trial.holo);
+        }
         const step = Math.sign(index-page);
         page = index;
         draw(true);
@@ -263,6 +291,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         $('.detail p').textContent = '';
         detail.setAttribute('aria-label',label);
         if (!detail.open) detail.showModal();
+        layer();
         light($('.big,.whole'));
         if (item && !item.seen) {
             Promise.resolve(saveCounts({seen:key})).catch(()=>{
@@ -274,13 +303,14 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         if (!['stampUnlocked','stampChanged','stats:cleared'].includes(type)) return;
         notify();
         if (type==='stats:cleared') { presented.clear(); resetDice(); }
+        if (trial) return;
         if (type==='stats:cleared' && detail.open) detail.close();
         if (!book.open || scheduled) return;
         // 一笔计数可能同时收到好几枚，不让后一次重绘截断前一次。
         scheduled = true;
         queueMicrotask(()=>{
             scheduled = false;
-            if (!book.open) return;
+            if (!book.open || trial) return;
             draw();
             if (detail.open && active==='directory') $('.detail nav').innerHTML = directory();
             if (detail.open && stamps[active] && data[active] && $('.big.empty')) show(active);
@@ -290,7 +320,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         dialog.onclick = e => {
             const b = e.target.closest('button');
             if (e.target===dialog || b?.matches('.close')) dialog.close();
-            if (!b) return;
+            if (!b || (trial && !b.matches('.next'))) return;
             if (b.matches('.dice')) throwDice(b);
             if (b.dataset.index) {
                 if (detail.open) detail.close();
@@ -310,16 +340,65 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
             if (e.key==='ArrowLeft') go(page-1);
         };
     }
-    book.onclose = () => {
-        if (book.open) return;
+    // 临时样票走正式开册、翻页与追光路径。不写入解锁或已读状态，也不让
+    // 拖动结束时 iOS 补发的 click 误开详情或触发双骰。
+    const trackDrag = e => {
+        if (e.pointerType === 'mouse' && !e.buttons) return;
+        if (trial && page === trial.holo && e.target.closest('.pane')) trial.hooks.drag();
+    };
+    const moves = ['pointermove','touchmove'];
+    function probeOpen(hooks) {
+        if (book.open || detail.open || trial) return null;
+        const holo = sheets.findIndex(sheet => sheet.finish === 'holo');
+        const sample = trial = {hooks, holo, page, data};
+        page = holo - 2;
+        data = Object.fromEntries(Object.keys(stamps).map(id => [id, {date:'2026-10-01',seen:true}]));
+        for (const h of book.querySelectorAll('h1')) h.textContent = '测试样票';
+        for (const event of moves) leaf.addEventListener(event,trackDrag,{passive:true});
+        try {
+            open();
+        } catch (error) {
+            if (book.open) book.close();
+            closed(false);
+            throw error;
+        }
+        return {
+            foil() {
+                if (trial === sample && book.open) go(holo,true);
+            },
+            close() {
+                if (trial !== sample) return;
+                book.close();
+                closed(false);
+            },
+        };
+    }
+    probe.openAlbum = probeOpen;
+    probe.albumChanged = syncEffects;
+    function closed(manual) {
+        // close 事件异步到达。定时合册已经同步清理时，不碰下一次打开的读数。
+        if (book.open || (!trial && !$('.pane'))) return;
         resetDice();
         book.querySelector('svg[width="0"]')?.remove();
         light(null);
         paper.clear();
         $('.grid').replaceChildren();
-    };
+        layer();
+        if (trial) {
+            const sample = trial;
+            trial = start = null;
+            page = sample.page;
+            data = sample.data;
+            for (const event of moves) leaf.removeEventListener(event,trackDrag);
+            for (const h of book.querySelectorAll('h1')) h.textContent = '邮票册';
+            if (sample.changed) notify();
+            if (manual) sample.hooks.closed();
+        }
+    }
+    book.onclose = () => closed(true);
     detail.onclose = () => {
         if (detail.open) return;
+        layer();
         if (book.open && stamps[active]) $('[data-stamp="'+active+'"]')?.focus({preventScroll:true});
         $('article').replaceChildren();
         active = null;
@@ -328,7 +407,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
     leaf.ontouchstart = e => {
         if (e.touches.length!==1) { start=null; return; }
         const touch=e.touches[0];
-        const drag=e.target.closest('.pane')?.querySelector('.rainbow') &&
+        const drag=(trial && page===trial.holo) || e.target.closest('.pane')?.querySelector('.rainbow') &&
             !matchMedia('(prefers-reduced-motion: reduce)').matches;
         start={clientX:touch.clientX, clientY:touch.clientY, time:e.timeStamp, drag};
     };
@@ -340,5 +419,5 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         if ((!start.drag || e.timeStamp-start.time<350) && Math.abs(dx)>45 && Math.abs(dx)>Math.abs(dy)*1.5) go(page-Math.sign(dx));
         start = null;
     };
-    return { open, bind };
+    return { open, bind, probeOpen };
 }

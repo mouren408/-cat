@@ -228,4 +228,15 @@ footer .key {width:53px;border-radius:15px;height:38px}
  .celebrate .pane {animation:cheer .55s .66s}
  @keyframes cheer {45%{transform:translateY(-3px) rotate(-1deg);box-shadow:0 0 14px #e8b455ab}}
 }
+/* 卡顿小检查的静态对照。保留同一张版画、孔位和触区，让手指仍能沿原路线滑动。 */
+dialog.no-fx::backdrop {-webkit-backdrop-filter:none;backdrop-filter:none}
+.no-fx,.no-fx *,.no-fx :before,.no-fx :after {
+ animation:none!important;transition:none!important;box-shadow:none!important;
+ text-shadow:none!important;filter:none!important;mix-blend-mode:normal!important;
+}
+.no-fx .rainbow,.no-fx .shine,.no-fx main:after,.no-fx aside:after,.no-fx .pane:before,
+.no-fx .pane:after,.no-fx .arrival:before,.no-fx .burst,.no-fx .strike,
+.no-fx [fill="url(#light)"],.no-fx [fill="url(#pulp)"],.no-fx [fill="url(#screen)"],.no-fx [fill="url(#linen)"] {display:none}
+.no-fx [mask="url(#dry)"] {mask:none}
+.no-fx .holo,.no-fx .holo .slot {touch-action:pinch-zoom}
 `;
