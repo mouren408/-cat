@@ -1,3 +1,4 @@
+import { measure } from '../probe/timing.js';
 import { addProbe } from '../probe/panel.js';
 import { skins } from './skins/index.js';
 
@@ -65,14 +66,14 @@ export function controls(ctx, settings, update, place, tuck, stats) {
     reply.onchange = () => {
         settings.replyMode = reply.value;
         update();
-        ctx.saveSettingsDebounced();
+        measure('settings', () => ctx.saveSettingsDebounced());
     };
     const idle = panel.querySelector('.pet-idle');
     idle.value = settings.idleMode || 'normal';
     idle.onchange = () => {
         settings.idleMode = idle.value;
         update(true);
-        ctx.saveSettingsDebounced();
+        measure('settings', () => ctx.saveSettingsDebounced());
     };
     for (const [key, skin] of Object.entries(skins)) type.add(new Option(skin.name, key));
     type.value = settings.skin;
@@ -80,7 +81,7 @@ export function controls(ctx, settings, update, place, tuck, stats) {
         settings.skin = type.value;
         settings.skinChosen = true;
         update();
-        ctx.saveSettingsDebounced();
+        measure('settings', () => ctx.saveSettingsDebounced());
     };
     show.checked = settings.visible;
     slider.value = settings.scale;
@@ -90,7 +91,7 @@ export function controls(ctx, settings, update, place, tuck, stats) {
         settings.scale = slider.valueAsNumber;
         output.value = slider.value + '%';
         update();
-        ctx.saveSettingsDebounced();
+        measure('settings', () => ctx.saveSettingsDebounced());
     };
     const location = panel.querySelector('.pet-place'),
         hide = panel.querySelector('.pet-hide'),

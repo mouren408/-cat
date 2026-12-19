@@ -1,3 +1,4 @@
+import { later, measured } from '../probe/timing.js';
 import { createAlbum } from '../stamps/panel.js';
 import { transfer } from './transfer.js';
 import { dateKey } from '../data/statistics.js';
@@ -278,7 +279,7 @@ export function createStats({ source, people, flush, clear, saveCounts, dark, pr
             bar.style.setProperty('--bar', Math.round((day.time / max) * 55) + 'px');
         });
     }
-    function draw() {
+    const draw = measured('stats', () => {
         if (!modal.open) return;
         const data = source.getReport();
         if (latest?.date !== data.date) picked = -1;
@@ -360,7 +361,7 @@ export function createStats({ source, people, flush, clear, saveCounts, dark, pr
         );
         text('#quality', quality(set.outputQuality) ? '输出长度含' + quality(set.outputQuality) + '数据' : '');
         $('.footnote').hidden = !$('#record').textContent && !$('#quality').textContent;
-    }
+    });
     let mode = 'summary',
         returnTo = 0;
     const picture = $('.picture img'),
@@ -410,7 +411,7 @@ export function createStats({ source, people, flush, clear, saveCounts, dark, pr
     function refresh(event) {
         if (event.type === 'stats:cleared' && mode === 'picture') view('summary');
         if (update || !modal.open) return;
-        update = setTimeout(() => {
+        update = later(() => {
             update = null;
             draw();
         }, 48);
@@ -418,7 +419,7 @@ export function createStats({ source, people, flush, clear, saveCounts, dark, pr
     function rollover() {
         const next = new Date();
         next.setHours(24, 0, 0, 0);
-        midnight = setTimeout(
+        midnight = later(
             () => {
                 draw();
                 rollover();

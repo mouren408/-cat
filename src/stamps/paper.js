@@ -1,6 +1,7 @@
 import { pane, paperDefs } from './press.js';
 import { lettering } from './style.js';
 import { sheets } from './catalog.js';
+import { later, measured } from '../probe/timing.js';
 
 // 在本地用同一份版画压一张平面底图。只烘纸面和孔线，镭射、触区、新票落印仍是活的。
 // 不序列化网页节点，来源只有画稿、邮票编号和收集日期。
@@ -9,7 +10,8 @@ function printPaper(svg, width, receive) {
     const image = new Image();
     const art = svg.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" `)
         .replace('<defs>', () => '<style>'+lettering+'</style>'+paperDefs()+'<defs>');
-    image.onload = () => {
+    // 只量 onload 内实际执行的画布工作。等待浏览器解码的时间不计入同步开销。
+    image.onload = measured('album', () => {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
@@ -23,7 +25,7 @@ function printPaper(svg, width, receive) {
             return;
         }
         receive(canvas);
-    };
+    });
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art);
     return () => { image.onload = null; };
 }
@@ -97,11 +99,11 @@ export function paperCache() {
             }
             // 连翻期间不与用户争用绘图时间。反光页还要跟手，连预热也不做。
             if (foil || !step) return;
-            timer = setTimeout(() => {
+            timer = later(() => {
                 if (current() && !document.hidden) prepare(index + step, data, false);
             }, 180);
         }
-        if (animation) animation.finished.then(settled, () => {});
+        if (animation) animation.finished.then(measured('album',settled), () => {});
     }
     return {place,clear};
 }

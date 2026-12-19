@@ -1,3 +1,5 @@
+import { later } from '../probe/timing.js';
+
 // 触摸、键入和滚轮算活动，单纯把酒馆开着、鼠标路过或自动生成不续时。
 // 给读一段回复留一分钟，超时后不再定时唤醒。收起页面或失焦立即结算。
 export function playClock(commit) {
@@ -13,7 +15,7 @@ export function playClock(commit) {
         const start = last;
         last = now;
         if (now < until && now >= start && !document.hidden) {
-            timer = setTimeout(flush, Math.min(10000, until - now));
+            timer = later(flush, Math.min(10000, until - now));
         } else until = 0;
         // 后台挂起、时钟回拨或休眠的长空档不补记。
         if (end > start && now - start <= 30000) return commit({ interval: [start, end], at: now });
@@ -37,7 +39,7 @@ export function playClock(commit) {
             last = now;
         }
         until = now + 60000;
-        timer ??= setTimeout(flush, 10000);
+        timer ??= later(flush, 10000);
     }
     for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'input']) {
         document.addEventListener(type, interact, { passive: true, capture: true });

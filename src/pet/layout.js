@@ -1,3 +1,4 @@
+import { later, measured } from '../probe/timing.js';
 import { lastMessage } from './messages.js';
 import { clamp, makeLane } from './motion.js';
 
@@ -104,7 +105,7 @@ export function createLayout(settings, changed) {
     }
     function schedule() {
         if (timer || document.hidden || !settings.visible) return;
-        timer = setTimeout(() => {
+        timer = later(() => {
             timer = null;
             invalidate();
             changed();
@@ -114,18 +115,18 @@ export function createLayout(settings, changed) {
     function scroll() {
         if (!task?.output) return;
         clearTimeout(scrolling);
-        scrolling = setTimeout(schedule, 150);
+        scrolling = later(schedule, 150);
     }
-    const resize = new ResizeObserver(schedule);
-    const attrs = new MutationObserver(schedule);
+    const resize = new ResizeObserver(measured('resize', schedule));
+    const attrs = new MutationObserver(measured('mutation', schedule));
     // 平时只守着三处布局节点及其祖先的替换。追光标时才听聊天区的排版变化。
     let watched, following;
-    const output = new MutationObserver(schedule);
-    const structure = new MutationObserver(records => {
+    const output = new MutationObserver(measured('mutation', schedule));
+    const structure = new MutationObserver(measured('mutation', records => {
         if (watched && !records.some(r => Array.from(r.removedNodes).some(node => watched.has(node)))) return;
         watched = null;
         schedule();
-    });
+    }));
     function observe() {
         const nodes = [byId('chat'), byId('send_form'), byId('send_textarea')];
         const target = task?.output ? nodes[0] : null;
@@ -412,9 +413,9 @@ export function clearZeroBlur(enabled) {
     const clearStyle = document.createElement('style');
     clearStyle.textContent = '#chat:where([data-study-clear]),#send_form:where([data-study-clear]),' +
         '#top-bar:where([data-study-clear]){-webkit-backdrop-filter:none;backdrop-filter:none}';
-    const restoreBlur = new MutationObserver(() => {
+    const restoreBlur = new MutationObserver(measured('mutation', () => {
         if (document.documentElement.style.getPropertyValue('--blurStrength').trim() !== '0') syncPanels();
-    });
+    }));
     function syncPanels() {
         const mark = 'data-study-clear';
         const active = enabled() &&

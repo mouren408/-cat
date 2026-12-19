@@ -1,3 +1,5 @@
+import { onFrame, measured } from '../probe/timing.js';
+
 // 两张反光膜平移，纸纹、画和孔线不重绘。空位保留哑光底版。
 export function film(sheet, data) {
     if (sheet.finish!=='holo') return '';
@@ -39,9 +41,16 @@ export function reflect(surface) {
         return rect;
     }
     const signed = v=>Math.max(-1,Math.min(1,v));
+    function paint() {
+        if (x===lastX && y===lastY) return;
+        lastX=x;
+        lastY=y;
+        rainbow.style.transform=`translate3d(${x*17}%,${y*13}%,0)`;
+        shine.style.transform=`translate3d(${x*23}%,${y*23}%,0)`;
+    }
     function schedule() {
         if (frame) return;
-        frame=requestAnimationFrame(()=>{
+        frame=onFrame(()=>{
             frame=0;
             // 同一屏刷新内只取最后一个落点，横竖屏切换和滚动先使矩形失效。
             if (pointer) {
@@ -52,20 +61,20 @@ export function reflect(surface) {
                 x=signed((clientX-rect.left)/rect.width*2-1);
                 y=signed((clientY-rect.top)/rect.height*2-1);
             }
-            if (x===lastX && y===lastY) return;
-            lastX=x;
-            lastY=y;
-            rainbow.style.transform=`translate3d(${x*17}%,${y*13}%,0)`;
-            shine.style.transform=`translate3d(${x*23}%,${y*23}%,0)`;
+            paint();
         });
     }
-    function move(e) {
-        if (!e.isPrimary) return;
+    function follow(point) {
+        if (reduced.matches) return;
         tiltAfter=performance.now()+1400;
-        if (e.type === 'pointerdown') invalidate();
-        pointer={clientX:e.clientX,clientY:e.clientY};
+        pointer={clientX:point.clientX,clientY:point.clientY};
         schedule();
     }
+    const move = measured('album', e => {
+        if (!e.isPrimary) return;
+        if (e.type === 'pointerdown') invalidate();
+        follow(e);
+    });
     function tilt({gamma,beta}) {
         if (!Number.isFinite(gamma)||!Number.isFinite(beta)||document.hidden||performance.now()<tiltAfter) return;
         const a=screen.orientation?.angle || 0;
@@ -110,18 +119,30 @@ export function reflect(surface) {
             window.visualViewport?.addEventListener('resize',invalidate,options);
             window.visualViewport?.addEventListener('scroll',invalidate,options);
             surface.getRootNode().addEventListener('scroll',invalidate,{...options,capture:true});
-            const resize = new ResizeObserver(invalidate);
+            const resize = new ResizeObserver(measured('resize',invalidate));
             resize.observe(surface);
             resize.observe(shell);
             events.signal.addEventListener('abort',()=>resize.disconnect(),{once:true});
         }
         // 不主动弹出传感器授权窗。浏览器不给读数时直接用手指拖动。
-        if (navigator.maxTouchPoints) window.addEventListener('deviceorientation',tilt,options);
+        if (navigator.maxTouchPoints) window.addEventListener('deviceorientation',measured('album',tilt),options);
     }
     reduced.addEventListener('change',sync);
     sync();
-    return ()=>{
-        reduced.removeEventListener('change',sync);
-        stop();
+    return {
+        follow,
+        // 小检查的自动扫光只替代落点，沿用手拖时的反光膜和变换，不派发页面事件。
+        sweep(progress) {
+            if (reduced.matches) return;
+            tiltAfter=performance.now()+1400;
+            pointer=null;
+            x=.78*Math.sin(progress*2*Math.PI);
+            y=.46*Math.sin(progress*4*Math.PI);
+            paint();
+        },
+        release() {
+            reduced.removeEventListener('change',sync);
+            stop();
+        },
     };
 }

@@ -5,6 +5,7 @@ import { plates, pane, print, picture } from './press.js';
 import { film, reflect } from './foil.js';
 import { albumStyle } from './style.js';
 import { probe } from '../probe/link.js';
+import { later, onFrame, measured } from '../probe/timing.js';
 
 const icons = {
     back:'M15 5L8 12L15 19', next:'M9 5L16 12L9 19', down:'M5 9L12 16L19 9',
@@ -47,6 +48,7 @@ const layout = `
     <button class="key prev" aria-label="上一版">${icon('back')}</button>
     <button class="page" aria-label="打开目录"></button>
     <button class="key next" aria-label="下一版">${icon('next')}</button>
+    <output class="step"></output>
    </footer>
   </main>
  </div>
@@ -67,7 +69,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
     const book = $('.album'), detail = $('.detail'), leaf = $('.leaf');
     const entries = [], presented = new Set();
     const paper = paperCache();
-    let releaseLight, trial;
+    let reflection, trial;
     let page = 0, theme, data, active, start, scheduled;
 
     // 共用一只手动双骰盘。用同一个按钮保留本局落定的骰面，合册即清。
@@ -98,8 +100,8 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         }
     }
     function light(surface) {
-        releaseLight?.();
-        releaseLight=probe.flags.plain ? null : reflect(surface);
+        reflection?.release();
+        reflection=probe.flags.plain ? null : reflect(surface);
     }
     function bind(button, before) {
         entries.push(button);
@@ -142,7 +144,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         draw();
         if (detail.open) light($('.big,.whole'));
     }
-    function open() {
+    const open = measured('album', () => {
         if (book.open) return;
         // 酒馆已关闭模糊时，邮票册不单独给全屏再加 5px。独立小样的桌面是实色渐变，
         // 再模糊它背后的页面也看不到。详情仍按酒馆偏好处理。
@@ -162,7 +164,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         layer();
         if (!trial && !data['48']) Promise.resolve(saveCounts({stampEvent:'album',at:Date.now()})).catch(()=>{});
         turn(1);
-    }
+    });
     const count = sheet => sheet.ids.filter(id=>data[id]).length;
     function directory() {
         return sheets.map((s,i) => {
@@ -222,12 +224,16 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
                 if (el.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches)
                     paper.place(el,page,data);
             };
-            if (arrivals) setTimeout(refresh, 1100 + 85*arrivals);
+            if (arrivals) later(refresh, 1100 + 85*arrivals);
             else refresh();
         }
         $('.page').innerHTML = `<b>${no(page)}</b><span>/</span>${String(sheets.length).padStart(2,'0')}`;
         $('.prev').disabled = !!trial || !page;
         $('.next').disabled = page === (trial?.holo ?? sheets.length-1);
+        if (trial) {
+            $('.step').textContent = page === trial.holo ? '已到 04 · 等提示开始拖动' : '';
+            $('.next').textContent = page === trial.holo-2 ? '点这里翻到 03  →' : '再点一次翻到 04  →';
+        }
         $('.grid').classList.toggle('celebrate',complete && arrivals>0);
         if (current?.stamp) $('[data-stamp="'+current.stamp+'"]')?.focus({preventScroll:true});
         if (!turning && current?.index) $('nav [data-index="'+current.index+'"]')?.focus({preventScroll:true});
@@ -243,28 +249,28 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
             el.append(dim);
             const timing = {duration:335,easing:'ease-out'};
             const shade = dim.animate([{opacity:.16},{opacity:0}],timing);
-            shade.onfinish = shade.oncancel = () => dim.remove();
+            shade.onfinish = shade.oncancel = measured('album', () => dim.remove());
             el.classList.add('turning');
             const animation = el.animate([
                 {transform:`perspective(950px) rotateY(${step*26}deg) translateX(${step*5}%)`,opacity:.24},
                 {transform:`perspective(950px) rotateY(${-step*2}deg)`,opacity:1,offset:.76},
                 {transform:'none'}
             ],timing);
-            animation.onfinish = animation.oncancel = () => el.classList.remove('turning');
+            animation.onfinish = animation.oncancel = measured('album', () => el.classList.remove('turning'));
             if (!el.querySelector('.arrival')) paper.place(el,page,data,step,animation);
         }
     }
-    function go(index, automatic = false) {
+    const go = measured('album', (index, automatic = false) => {
         if (!sheets[index] || page===index) return;
-        if (trial && !automatic) {
+        if (trial) {
             if (index !== page+1 || index > trial.holo) return;
-            trial.hooks.turn(index === trial.holo);
+            trial.hooks.turn(index === trial.holo, automatic);
         }
         const step = Math.sign(index-page);
         page = index;
         draw(true);
         turn(step);
-    }
+    });
     function show(key) {
         const sheet = sheets[page], item = data[key];
         let html, label;
@@ -308,13 +314,13 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         if (!book.open || scheduled) return;
         // 一笔计数可能同时收到好几枚，不让后一次重绘截断前一次。
         scheduled = true;
-        queueMicrotask(()=>{
+        queueMicrotask(measured('album',()=>{
             scheduled = false;
             if (!book.open || trial) return;
             draw();
             if (detail.open && active==='directory') $('.detail nav').innerHTML = directory();
             if (detail.open && stamps[active] && data[active] && $('.big.empty')) show(active);
-        });
+        }));
     });
     for (const dialog of [book,detail]) {
         dialog.onclick = e => {
@@ -342,10 +348,23 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
     }
     // 临时样票走正式开册、翻页与追光路径。不写入解锁或已读状态，也不让
     // 拖动结束时 iOS 补发的 click 误开详情或触发双骰。
-    const trackDrag = e => {
-        if (e.pointerType === 'mouse' && !e.buttons) return;
-        if (trial && page === trial.holo && e.target.closest('.pane')) trial.hooks.drag();
-    };
+    const trackDrag = measured('album', e => {
+        if (!trial || page !== trial.holo || !e.target.closest('.pane')) return;
+        if (e.type === 'touchmove') {
+            // 部分 WebView 只给 touchmove。两种都发时，同一次手势只跟随指针流。
+            if (trial.pointer || e.touches.length !== 1) return;
+            reflection?.follow(e.touches[0]);
+        } else {
+            if (e.isPrimary === false || (e.pointerType === 'mouse' && !e.buttons)) return;
+            if (e.pointerType === 'touch') trial.pointer = true;
+        }
+        if (!trial.dragged) {
+            trial.dragged = true;
+            cancelAnimationFrame(trial.sweep);
+            $('.step').textContent = '已测到拖动 · 可以继续慢拖';
+        }
+        trial.hooks.drag(false);
+    });
     const moves = ['pointermove','touchmove'];
     function probeOpen(hooks) {
         if (book.open || detail.open || trial) return null;
@@ -353,6 +372,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         const sample = trial = {hooks, holo, page, data};
         page = holo - 2;
         data = Object.fromEntries(Object.keys(stamps).map(id => [id, {date:'2026-10-01',seen:true}]));
+        book.classList.add('probe-book');
         for (const h of book.querySelectorAll('h1')) h.textContent = '测试样票';
         for (const event of moves) leaf.addEventListener(event,trackDrag,{passive:true});
         try {
@@ -362,9 +382,37 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
             closed(false);
             throw error;
         }
+        const current = () => trial === sample && book.open;
+        function advance() {
+            if (current() && page < holo) go(page+1,true);
+        }
+        function foil() {
+            if (!current()) return;
+            // 前台卡住错过了两次补翻的时刻，也逐版执行。让中间页有一次绘制机会。
+            advance();
+            if (page < holo) {
+                sample.pending = onFrame(foil);
+                return;
+            }
+            if (!sample.dragged) $('.step').textContent = '请在上方票面来回慢拖 ↔';
+        }
         return {
-            foil() {
-                if (trial === sample && book.open) go(holo,true);
+            advance,
+            foil,
+            sweep() {
+                if (!current() || page !== holo || sample.dragged || sample.sweep) return;
+                const began = performance.now();
+                $('.step').textContent = '自动补测中 · 也可以直接拖动';
+                function step() {
+                    if (!current() || sample.dragged) return;
+                    const t = Math.min(1, (performance.now() - began) / 2000);
+                    // 关闭特效时沿用同一段采样时钟，不创建反光膜或改写票面。
+                    hooks.drag(true);
+                    reflection?.sweep(t);
+                    if (t < 1) sample.sweep = onFrame(step);
+                    else $('.step').textContent = '已完成自动补测';
+                }
+                sample.sweep = onFrame(step);
             },
             close() {
                 if (trial !== sample) return;
@@ -387,6 +435,11 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         if (trial) {
             const sample = trial;
             trial = start = null;
+            cancelAnimationFrame(sample.sweep);
+            cancelAnimationFrame(sample.pending);
+            book.classList.remove('probe-book');
+            $('.next').innerHTML = icon('next');
+            $('.step').textContent = '';
             page = sample.page;
             data = sample.data;
             for (const event of moves) leaf.removeEventListener(event,trackDrag);
@@ -405,6 +458,7 @@ export function createAlbum({ source, saveCounts, dark, flush }) {
         light(book.open ? $('.pane') : null);
     };
     leaf.ontouchstart = e => {
+        if (trial) trial.pointer = false;
         if (e.touches.length!==1) { start=null; return; }
         const touch=e.touches[0];
         const drag=(trial && page===trial.holo) || e.target.closest('.pane')?.querySelector('.rainbow') &&

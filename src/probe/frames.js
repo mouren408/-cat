@@ -1,4 +1,6 @@
-// 报告只使用这里列出的动作和数值。不要收集 DOM 文本、事件目标、指针轨迹或统计快照。
+import { busyReport, sourceReport } from './busy.js';
+
+// 猫动作只接受这里列出的名称。不要收集 DOM 文本、事件目标、指针轨迹或统计快照。
 const names = {
     awake:'歇着', idle:'睡觉', walk:'走路', hop:'跳跃', dash:'小跑', home:'回窝',
     sniff:'嗅闻', look:'张望', wash:'洗脸', stretch:'伸腰', doze:'打盹', peek:'探头',
@@ -64,7 +66,8 @@ export function trial() {
     const active = {open:empty(), turn:empty(), drag:empty()};
     const windows = Object.values(active);
     const slowActions = new Map();
-    let turns = 0;
+    const longFrames = [];
+    let turns = 0, autoTurns = 0, dragged = false, swept = false;
     function put(part, dt, action, kind) {
         part.times.push(dt);
         part.counts[kind]++;
@@ -74,15 +77,23 @@ export function trial() {
         }
     }
     return {
-        mark(event, now) {
-            if (event === 'turn') turns++;
+        mark(event, now, automatic = false) {
+            if (event === 'turn') {
+                turns++;
+                if (automatic) autoTurns++;
+            }
+            if (event === 'drag') {
+                if (automatic) swept = true;
+                else dragged = true;
+            }
             active[event].until = now + (event === 'drag' ? 360 : 800);
         },
-        sample(stage, now, dt, action, kind) {
+        sample(stage, now, dt, action, kind, work = {}) {
             if (!(dt > 0)) return;
             put(parts[stage],dt,action,kind);
             // 在不重复的三段里，保留每种动作在哪类画面上卡过，避免只看最长的孤例。
             if (dt > 50) {
+                longFrames.push({now,dt,stage:segments[stage],before:stage===0,work});
                 const name = actionName(action);
                 if (!slowActions.has(name)) slowActions.set(name,[0,0,0]);
                 slowActions.get(name)[kind]++;
@@ -96,21 +107,25 @@ export function trial() {
         },
         report(info, elapsed, reason) {
             const options = Object.keys(switches).filter(k=>info.flags[k]).map(k=>switches[k]);
+            if (info.reduced) options.push('系统减少动态');
             const seconds = Math.round(elapsed/100)/10;
+            const autoDrag = info.flags.plain || info.reduced ? '自动对照（无扫光）' : '自动扫光';
             const lines = [
                 '卡顿小检查 · '+info.version+' · '+seconds+' 秒 · '+reason,
-                '屏幕 '+info.screen+' · 视口 '+info.view+' · DPR '+info.dpr,
+                '屏幕 '+info.screen+' · 视口 '+info.view+' · DPR '+info.dpr+
+                    (info.silent ? ' · 无角标' : ' · 角标 1 Hz'),
                 '布偶 '+info.scale+'% · 闲时'+info.idle+' · '+(options.join('、')||'无对照开关'),
                 'P50/P95/最长(ms)　>50/总帧　最慢帧动作·换画　原画/补间次数',
                 ...parts.map((part,i)=>line(segments[i],part)),
-                '操作窗口（翻页 '+turns+' 次）',
+                '操作窗口（翻页 '+turns+' 次，手动 '+(turns-autoTurns)+'，自动 '+autoTurns+'）'+
+                    (dragged ? '手拖' : '')+(swept ? (dragged ? '＋' : '')+autoDrag : ''),
                 line('开册',active.open),line('翻页',active.turn),line('拖动',active.drag),
             ];
             if (slowActions.size) {
                 const detail = [...slowActions].map(([name,counts])=>name+' '+counts.join('/'));
                 lines.push('长帧（未换/原/补）'+detail.join('　'));
             }
-            lines.push('UA '+info.ua);
+            lines.push(...busyReport(longFrames), ...sourceReport(longFrames,info.trace), 'UA '+info.ua);
             return lines.join('\n');
         },
     };

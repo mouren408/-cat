@@ -1,3 +1,4 @@
+import { later } from '../probe/timing.js';
 // 只约下一件事。长毛猫出门会顺便做一两件小事，歇脚期间不轮询。
 export function createRhythm(play, settings = {}, refresh = () => {}) {
     const between = (a, b) => 1000 * (a + Math.random() * (b - a));
@@ -20,7 +21,7 @@ export function createRhythm(play, settings = {}, refresh = () => {}) {
     }
     function after(ms, run) {
         stop();
-        timer = setTimeout(run, Math.max(0, Math.ceil(ms)));
+        timer = later(run, Math.max(0, Math.ceil(ms)));
     }
     function bedTime() {
         return Date.now() + (longhair() ? interval(180, 360, 120, 240) : 90000);

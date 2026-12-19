@@ -1,3 +1,4 @@
+import { later, onFrame, measure } from '../probe/timing.js';
 import { createHunt } from './skins/longhair/hunt.js';
 import { createTemper } from './temper.js';
 import { createAffection } from './affection.js';
@@ -184,7 +185,7 @@ export async function mountPet(ctx, stats) {
         if (!sleeping && !placing && stats.open) gestures.suggest(home, map);
     }
     function wake() {
-        if ((action || drag) && !frameId && enabled()) frameId = requestAnimationFrame(frame);
+        if ((action || drag) && !frameId && enabled()) frameId = onFrame(frame);
     }
     function stopMotion() {
         leaveHand();
@@ -681,7 +682,7 @@ export async function mountPet(ctx, stats) {
         clickable(playing ? cat.point() : point, home.size);
         if (move === 'peek' && beat > 0.38 && beat < 1.23) {
             clearTimeout(peekTimer);
-            peekTimer = setTimeout(wake, 1250 - 1000 * beat);
+            peekTimer = later(wake, 1250 - 1000 * beat);
             return;
         }
         wake();
@@ -1232,7 +1233,7 @@ export async function mountPet(ctx, stats) {
         if (command === 'save' || command === 'clear') layout.stay(null);
         if (command === 'clear') {
             delete settings.home;
-            ctx.saveSettingsDebounced();
+            measure('settings', () => ctx.saveSettingsDebounced());
         }
         placing = command === 'toggle' && !placing;
         host.toggleAttribute('data-placing', placing);
@@ -1469,7 +1470,7 @@ export async function mountPet(ctx, stats) {
                     x: (point.x - view.left) / (view.right - view.left),
                     y: (point.y - view.top) / (view.bottom - view.top),
                 };
-                ctx.saveSettingsDebounced();
+                measure('settings', () => ctx.saveSettingsDebounced());
                 return place('save');
             }
             if (!clean || mode === 'cancel') {

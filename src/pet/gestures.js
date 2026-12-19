@@ -1,3 +1,4 @@
+import { later, measure } from '../probe/timing.js';
 // 只捕获从猫身上按下的那一根手指。手势一旦分流，抬手不会再派发轻点。
 export function bindGestures(button, handlers) {
     // 旧 hold-tip 也会在轻点时写入，不能当成已经打开过。
@@ -34,7 +35,7 @@ export function bindGestures(button, handlers) {
     function suggest(point, map) {
         if (seen || shown || button.hidden) return;
         clearTimeout(hintTimer);
-        hintTimer = setTimeout(() => showTip(point, map), 260);
+        hintTimer = later(() => showTip(point, map), 260);
     }
     function showTip(point, map) {
         if (seen || shown || button.hidden) return;
@@ -48,7 +49,7 @@ export function bindGestures(button, handlers) {
             hint.style.top = size * 0.05 + 'px';
             hint.hidden = false;
             shown = true;
-            hintTimer = setTimeout(hideTip, 5200);
+            hintTimer = later(hideTip, 5200);
             break;
         }
     }
@@ -61,7 +62,7 @@ export function bindGestures(button, handlers) {
         if (seen) return;
         seen = true;
         try {
-            localStorage.setItem(key, '1');
+            measure('storage', () => localStorage.setItem(key, '1'));
         } catch {}
     }
     function stopClock() {
@@ -103,14 +104,14 @@ export function bindGestures(button, handlers) {
         message.textContent = '按住';
         message.style.background = '#fff6df';
         progress.style.stroke = '#ec865d';
-        readyTimer = setTimeout(() => {
+        readyTimer = later(() => {
             if (press?.mode !== 'tap') return;
             message.textContent = '可拖动';
             message.style.background = '#c9f3da';
             progress.style.stroke = '#338364';
             if (ev.pointerType === 'touch' && navigator.vibrate) navigator.vibrate(12);
         }, liftAt);
-        timeout = setTimeout(hold, openAt);
+        timeout = later(hold, openAt);
         ring.hidden = false;
         press.clock = progress.animate(
             { strokeDashoffset: [100, 0] }, { duration: openAt, fill: 'forwards' },

@@ -9,7 +9,7 @@ export function meter() {
         div { width:max-content;max-width:90vw;color:#fff9ef;background:rgba(30,32,37,.76);
             font:12px/1.5 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;
             padding:4px 9px;border-radius:9px;pointer-events:none;-webkit-user-select:none;user-select:none }
-        b {display:block;color:#ffe1a9;font-size:13px}
+        b {display:block;color:#ffe1a9;font-size:15px;line-height:1.6}
         b:empty {display:none}
     </style><div><span></span><b></b></div>`;
     const reading = root.querySelector('span'), step = root.querySelector('b');

@@ -1,3 +1,4 @@
+import { later, onFrame } from '../../../probe/timing.js';
 import { createInk } from './ink.js';
 import { games } from './play.js';
 import { createIdle, variant } from './idle.js';
@@ -152,14 +153,14 @@ export function createLonghair(root, breed, sampleBook) {
     function sleepTip() {
         if (!ready()) return;
         showRest('napTip');
-        timer = setTimeout(() => {
+        timer = later(() => {
             showRest('nap');
-            timer = setTimeout(sleepTip, delay(...still.span));
+            timer = later(sleepTip, delay(...still.span));
         }, delay(0.38, 0.64));
     }
     function planAccent(first=false) {
         const wait=still.idle.delay(performance.now(),first);
-        timer=setTimeout(()=>accent(),wait);
+        timer=later(()=>accent(),wait);
     }
     function finishAccent() {
         still.busy=false;
@@ -187,7 +188,7 @@ export function createLonghair(root, breed, sampleBook) {
                 still.release.ms=68;
             }
             showRest(pose);
-            timer=setTimeout(advance,hold);
+            timer=later(advance,hold);
         }
         advance();
     }
@@ -198,7 +199,7 @@ export function createLonghair(root, breed, sampleBook) {
         noticeAt=now+delay(10,17);
         // 消息只给一个横向坐标，不跟每一段流式更新。先听，再决定抬不抬头。
         still.news=clamp((x-still.point.x)/still.size,-1,1)*(still.base.mirror?-1:1) || 0;
-        timer=setTimeout(()=>accent('notice'),delay(.38,1.22));
+        timer=later(()=>accent('notice'),delay(.38,1.22));
     }
     function press({ progress, pressure, k }) {
         tr(parts.press, 0, 0, k);
@@ -253,7 +254,7 @@ export function createLonghair(root, breed, sampleBook) {
             // 主流程已经约好这一帧，就让它用最新的目标先画。否则旧位置先消耗掉
             // 本帧的时间，真正在走的脚只能用剩下的 0 ms，越走越落后。
             if (tick !== undefined && framePending?.(tick)) {
-                tween = requestAnimationFrame(move);
+                tween = onFrame(move);
                 return;
             }
             const now = performance.now();
@@ -265,7 +266,7 @@ export function createLonghair(root, breed, sampleBook) {
             draw(drawn, point, size, stroke);
             // 主流程结束以后仍可能剩几帧收脚，跟着实际脚底挪动触摸区。
             if (tick !== undefined) followButton?.(feet.point(), size);
-            if (moving || catching || closing) tween = requestAnimationFrame(move);
+            if (moving || catching || closing) tween = onFrame(move);
             return moving || catching || closing;
         }
         return move();
@@ -354,7 +355,7 @@ export function createLonghair(root, breed, sampleBook) {
                         planAccent(true);
                     } else if (mode !== 'quiet') {
                         still.span = mode === 'rare' ? [90, 180] : [35, 75];
-                        timer = setTimeout(sleepTip, delay(...still.span));
+                        timer = later(sleepTip, delay(...still.span));
                     }
                 }
             }

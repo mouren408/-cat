@@ -228,6 +228,14 @@ footer .key {width:53px;border-radius:15px;height:38px}
  .celebrate .pane {animation:cheer .55s .66s}
  @keyframes cheer {45%{transform:translateY(-3px) rotate(-1deg);box-shadow:0 0 14px #e8b455ab}}
 }
+/* 小检查用一块原地不动的触区。说明在票面旁边，iPad 不必来回看角落。 */
+.step,.probe-book .prev,.probe-book .page,.probe-book .next:disabled {display:none}
+.probe-book .next:enabled,.probe-book .step:not(:empty) {
+ display:flex;align-items:center;justify-content:center;width:min(100%,320px);height:48px;
+ font-weight:bold;font-size:16px;border-radius:14px;background:var(--tint);color:var(--accent)
+}
+.probe-book .next:enabled,.probe-book button.next:enabled:hover {background:var(--accent);color:var(--paper)}
+.probe-book .holo,.probe-book .holo .slot {touch-action:pinch-zoom}
 /* 卡顿小检查的静态对照。保留同一张版画、孔位和触区，让手指仍能沿原路线滑动。 */
 dialog.no-fx::backdrop {-webkit-backdrop-filter:none;backdrop-filter:none}
 .no-fx,.no-fx *,.no-fx :before,.no-fx :after {

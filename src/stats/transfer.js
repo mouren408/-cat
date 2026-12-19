@@ -1,3 +1,4 @@
+import { later } from '../probe/timing.js';
 import { parseBackup } from '../data/backup.js';
 
 export function transfer(root, {source, flush, saveCounts, dark, preview, updated}) {
@@ -32,7 +33,7 @@ export function transfer(root, {source, flush, saveCounts, dark, preview, update
             link.download='聊天小记-'+source.getReport().date+'.json';
             link.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
             link.click();
-            setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+            later(()=>URL.revokeObjectURL(link.href),30000);
         } catch {
             problem('暂时无法导出，请检查浏览器存储和下载权限。');
         }

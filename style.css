@@ -133,7 +133,8 @@
 
 #little-study-pet-settings .probe-body { display:grid; gap:.65em; min-width:0; }
 #little-study-pet-settings .probe-body[hidden],
-#little-study-pet-settings .probe-body button[hidden] { display:none; }
+#little-study-pet-settings .probe-body button[hidden],
+#little-study-pet-settings .probe-early[hidden] { display:none; }
 #little-study-pet-settings .probe-body fieldset {
     min-width:0; margin:0; padding:.15em .75em .35em;
     border:1px solid #a1908f77; border-radius:12px;

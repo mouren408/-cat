@@ -1,3 +1,4 @@
+import { later, measure } from '../probe/timing.js';
 import { outputTokens } from '../data/counts.js';
 import { waitForReply } from '../data/completion.js';
 import { store } from '../data/store.js';
@@ -26,7 +27,7 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
         settings.inputRemainder = total % 10000;
         settings.estimated = estimated || !!(settings.estimated && total < 10000);
         showCount();
-        ctx.saveSettingsDebounced();
+        measure('settings', () => ctx.saveSettingsDebounced());
         if (job) wake();
     }
     function finish(failed) {
@@ -52,9 +53,9 @@ export function bindEvents(ctx, settings, begin, wake, reset, showCount) {
             const remaining = (job.first ? 45000 : 180000) - (Date.now() - lastProgress);
             if (processor?.isStopped || (!document.body.dataset.generating && !processor) || remaining <= 0)
                 return finish(true);
-            guard = setTimeout(check, Math.min(15000, remaining));
+            guard = later(check, Math.min(15000, remaining));
         }
-        guard = setTimeout(check, 30000);
+        guard = later(check, 30000);
     }
     const lastRow = user => {
         const last = lastMessage(document.querySelector('#chat'));

@@ -1,3 +1,4 @@
+import { later, measured } from '../probe/timing.js';
 // 猫已经捕获的主指针才算。只旁听本次接触和猫公布的动作，不接管手势。
 export function observeHand(ctx, source, commit) {
     const host = document.getElementById('little-study-pet');
@@ -7,7 +8,7 @@ export function observeHand(ctx, source, commit) {
     const home = () => ctx.extensionSettings.littleStudy.pet.home;
     const send = stampEvent => commit({ stampEvent, at: Date.now() });
     let press, pending, origin;
-    const landing = new MutationObserver(checkLanding);
+    const landing = new MutationObserver(measured('mutation', checkLanding));
     function checkLanding() {
         if (host.dataset.phase !== 'land') return;
         const rect = button.getBoundingClientRect();
@@ -50,7 +51,7 @@ export function observeHand(ctx, source, commit) {
             // 长毛猫有时松手后才赶到落点。取消、打断或回到原位都不发。
             origin = grip.start;
             landing.observe(host, { attributes: true, attributeFilter: ['data-phase'] });
-            pending = setTimeout(cancel, 3000);
+            pending = later(cancel, 3000);
             checkLanding();
         } else if (grip.rub) {
             if (grip.back && !received('22')) send('rub');

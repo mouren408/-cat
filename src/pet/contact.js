@@ -1,3 +1,4 @@
+import { later, onFrame } from '../probe/timing.js';
 // 一次靠近只决定一次。等指针在小范围内停稳，再让眼、耳、头依次跟上。
 export function watchHand(host, available, follow, approach, decide, depart) {
     let near, frame, wait, release, next = 0, reachAt = 0;
@@ -23,7 +24,7 @@ export function watchHand(host, available, follow, approach, decide, depart) {
         const elapsed = performance.now() - near.start;
         const phase = Math.min(mood.level, elapsed < mood.ear ? 1 : elapsed < mood.head ? 2 : 3);
         follow({ ...near, phase });
-        if (phase < mood.level) frame = requestAnimationFrame(look);
+        if (phase < mood.level) frame = onFrame(look);
     }
     function notice() {
         const { x, y, mood } = near;
@@ -32,7 +33,7 @@ export function watchHand(host, available, follow, approach, decide, depart) {
             clearTimeout(wait);
             Object.assign(near, { originX: x, originY: y, beside });
             if (beside && mood.approach && performance.now() >= next) {
-                wait = setTimeout(() => {
+                wait = later(() => {
                     if (!near || !available()) return leave();
                     const dx = near.x;
                     next = performance.now() + 24000;
@@ -41,7 +42,7 @@ export function watchHand(host, available, follow, approach, decide, depart) {
                 }, mood.wait);
             }
         }
-        if (!frame) frame = requestAnimationFrame(look);
+        if (!frame) frame = onFrame(look);
     }
     function settle() {
         if (!near || !available()) return leave();
@@ -51,7 +52,7 @@ export function watchHand(host, available, follow, approach, decide, depart) {
         // 从第一次注意到手开始计时。允许慢转头，之后最多看一秒半。
         const turn = mood.level === 3 ? mood.head : mood.level === 2 ? mood.ear : 0;
         const hold = Math.min(1500, Math.max(500, mood.linger + 300*(mood.level-1)));
-        release = setTimeout(lookAway, turn + hold);
+        release = later(lookAway, turn + hold);
         notice();
     }
     function watch(e) {
@@ -86,7 +87,7 @@ export function watchHand(host, available, follow, approach, decide, depart) {
             // 略过快速掠过和触屏起滚前的一瞬，不消耗心情，也不打断正在做的小动作。
             clearTimeout(wait);
             near = { id: e.pointerId, touch, originX:x, originY:y };
-            wait = setTimeout(settle, 70);
+            wait = later(settle, 70);
         }
         if (distance < .87) near.close = now;
         near.updated = now;

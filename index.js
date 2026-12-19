@@ -1,6 +1,8 @@
 import * as chatCompletion from '../../../openai.js';
 import { getCurrentUserHandle } from '../../../user.js';
 import { probe } from './src/probe/link.js';
+import { measured } from './src/probe/timing.js';
+import { earlyTrace } from './src/probe/trace.js';
 import { mountPet, isDark } from './src/pet/index.js';
 import { observeHand } from './src/stamps/hand.js';
 import { observeDie } from './src/stamps/die.js';
@@ -12,6 +14,10 @@ import { initialState } from './src/data/statistics.js';
 import { store, publish } from './src/data/store.js';
 
 export { store };
+
+// 仅当上次主动勾了「下次刷新提前接入一次」，在 jQuery 就绪之前接住后加载的扩展。
+probe.root = new URL('.', import.meta.url).pathname;
+probe.early = earlyTrace(probe.root);
 
 function people() {
     const ctx = SillyTavern.getContext();
@@ -33,7 +39,7 @@ async function init() {
     const ctx = SillyTavern.getContext();
     ctx.extensionSettings.littleStudy ??= {};
     // 启动小检查时才查本扩展的本地清单，不依赖用户安装时起的目录名。
-    probe.version = () => ctx.getExtensionManifest?.(decodeURIComponent(new URL('.', import.meta.url).pathname.split('/').at(-2)))?.version;
+    probe.version = () => ctx.getExtensionManifest?.(decodeURIComponent(probe.root.split('/').at(-2)))?.version;
     const promptCount = () => chatCompletion.promptManager?.tokenUsage;
     let note = '正在读取本机统计…';
     const ready = openStorage(getCurrentUserHandle(), publish)
@@ -45,9 +51,9 @@ async function init() {
             // 隐私浏览或站点存储被禁用，当前页面仍可工作。不要写到别的账号或聊天元数据里。
             note = '浏览器存储不可用，这次的统计只在本页保留。';
             const memory = initialState();
-            return (change) => {
+            return measured('stats', (change) => {
                 if (updateStats(memory, change)) publish(structuredClone(memory), 'live');
-            };
+            });
         });
     const record = (change) => ready
         .then((commit) => commit(change))

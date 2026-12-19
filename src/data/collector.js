@@ -1,3 +1,4 @@
+import { later, measured } from '../probe/timing.js';
 import { inputTokens, outputTokens, replyLength } from './counts.js';
 import { playClock } from './clock.js';
 import { replyTimeout, waitForReply } from './completion.js';
@@ -49,12 +50,14 @@ function messageKey(ctx, index, message) {
 
 export function observeChat(commit, promptCount, get = context) {
     const { eventSource: bus, eventTypes: e } = get();
+    // 只量小书房自己的处理器，不修改宿主的事件总线，也不计等待消息的时间。
+    const on = (type, fn) => bus.on(type, measured('stats', fn));
     const delayed = new Map();
     let run,
         active = listen(),
         sequence = 0;
     function listen() {
-        const handler = (index, type) => received(handler, index, type);
+        const handler = measured('stats', (index, type) => received(handler, index, type));
         bus.makeFirst(e.MESSAGE_RECEIVED, handler);
         return handler;
     }
@@ -71,7 +74,7 @@ export function observeChat(commit, promptCount, get = context) {
             bus.removeListener(e.MESSAGE_RECEIVED, handler);
             active = listen();
             delayed.set(handler, entry);
-            entry.timer = setTimeout(() => forget(handler), Math.max(0, entry.change.at + replyTimeout - Date.now()));
+            entry.timer = later(() => forget(handler), Math.max(0, entry.change.at + replyTimeout - Date.now()));
         }
         finish();
     }
@@ -82,7 +85,7 @@ export function observeChat(commit, promptCount, get = context) {
         run = null;
         emit('generation:ended', 'generation', 1, 0);
     }
-    bus.on(e.GENERATION_STARTED, (type, options, dryRun) => {
+    on(e.GENERATION_STARTED, (type, options, dryRun) => {
         if (dryRun || ignore.has(type)) return;
         moveOn();
         const ctx = get();
@@ -99,12 +102,12 @@ export function observeChat(commit, promptCount, get = context) {
         };
         run = current;
         // 未连接、命令或连接检查提前结束时，酒馆可能没有 GENERATION_ENDED。
-        current.guard = setTimeout(() => {
+        current.guard = later(() => {
             if (run === current && !current.sentAt && !get().streamingProcessor) finish(current);
         }, 30000);
         emit('generation:started', 'generation', 0, 1);
     });
-    bus.on(e.MESSAGE_SENT, (index) => {
+    on(e.MESSAGE_SENT, (index) => {
         const ctx = get();
         const row = ctx.chat[index];
         if (!row?.is_user || row.is_system) return;
@@ -116,7 +119,7 @@ export function observeChat(commit, promptCount, get = context) {
         });
     });
     // 群聊在外层和每位实际说话的成员处都会触发开始。只有组好一包才记一次输入。
-    bus.on(e.GENERATE_AFTER_DATA, (data, dryRun) => {
+    on(e.GENERATE_AFTER_DATA, (data, dryRun) => {
         if (dryRun || !run || run.sentAt !== undefined || run.chat !== conversation(get())) return;
         run.sentAt = Date.now();
         const input = inputTokens(data, promptCount);
@@ -124,7 +127,7 @@ export function observeChat(commit, promptCount, get = context) {
         emit('prompt:counted', 'inputTokens', 0, input.value, 'live', { quality: input.quality });
         void commit({ at: run.sentAt, key: keyOf('prompt', run.chat, run.start, ++sequence), input });
     });
-    bus.on(e.STREAM_TOKEN_RECEIVED, (chunk) => {
+    on(e.STREAM_TOKEN_RECEIVED, (chunk) => {
         if (run && run.firstAt === undefined && chunk?.length) run.firstAt = Date.now();
     });
     function result(current, ctx, index, type) {
@@ -170,7 +173,7 @@ export function observeChat(commit, promptCount, get = context) {
         finish();
         void commit(change);
     }
-    bus.on(e.GENERATION_ENDED, () => {
+    on(e.GENERATION_ENDED, () => {
         const current = run;
         if (!current || current.cancelEnd) return;
         const ctx = get();
@@ -184,15 +187,15 @@ export function observeChat(commit, promptCount, get = context) {
         }
         current.cancelEnd = waitForReply(get, () => finish(current));
     });
-    bus.on(e.GENERATION_STOPPED, () => finish());
+    on(e.GENERATION_STOPPED, () => finish());
     // 切到已有候选才算。酒馆开始新一轮生成时也发此事件，此时下标尚在末尾之外。
-    if (e.MESSAGE_SWIPED) bus.on(e.MESSAGE_SWIPED, index => {
+    if (e.MESSAGE_SWIPED) on(e.MESSAGE_SWIPED, index => {
         const row = get().chat[index];
         if (row && !row.is_user && !row.is_system && Number.isInteger(row.swipe_id) &&
             row.swipe_id >= 0 && row.swipes?.length > 1 && row.swipe_id < row.swipes.length && !store.getStamps()['07'])
             void commit({ stampEvent: 'swipe', at: Date.now() });
     });
-    bus.on(e.CHAT_CHANGED, moveOn);
+    on(e.CHAT_CHANGED, moveOn);
     return () => {
         for (const handler of delayed.keys()) forget(handler);
         finish();
