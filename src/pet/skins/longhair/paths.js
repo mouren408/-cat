@@ -197,7 +197,22 @@ export function route(from, to) {
     throw Error('缺少姿势通路 ' + key);
 }
 
-export function waypoints(from, to) {
+// 布偶入口装入独立的定格纸稿。其他花色仍用原来的姿势图和补间。
+export const trials = {};
+export function sittingFrames(a, b) {
+    return trials.sheets?.get(a+'/'+b);
+}
+export function sittingPage(a,b,u) {
+    const row=sittingFrames(a,b);
+    if (!row) return;
+    // 一拍从对应的原画开始，下一张原画不能在旧帧号下提前出现。
+    const index=Math.floor(u*(row.length+1)+1e-7);
+    return index===0 ? a : index>row.length ? b : row[index-1];
+}
+
+export function waypoints(from, to, ragdoll = false) {
+    // 中途切花色时，已经抬起的那只掌要先落稳，不能从试映画稿直接查旧姿势表。
+    if (trials.plan && (ragdoll || trials.names[from.pose])) return trials.plan(from,to);
     const turn = !!from.mirror !== !!to.mirror;
     const via = route(from.pose, turn ? 'front' : to.pose);
     const nodes = via.map((pose) => ({ pose, mirror: !!from.mirror }));
@@ -265,7 +280,7 @@ export function shift(a, b, u, purring = false) {
 
 export function director() {
     let current, edge, destination, remaining, gaze = 0, gazeY = 0, last;
-    return (target, now) => {
+    return (target, now, ragdoll = false) => {
         let tracking = false;
         if (target.timing?.eyes) {
             const k = 1 - Math.exp(-clamp(now - (last ?? now), 0, 17) / target.timing.eyes);
@@ -295,7 +310,10 @@ export function director() {
                 edge.end = edge.start + target.span;
             }
         }
-        if (edge && now >= edge.end) {
+        // 定格画以毫秒结束，扣除上一拍的余数才能在 60 Hz 下精确保持 3 / 2 / 4。
+        let heldUntil;
+        if (edge && now + (edge.held ? .01 : 0) >= edge.end) {
+            if (edge.held || edge.sitting) heldUntil = edge.end;
             current = edge.to;
             edge = null;
         }
@@ -304,14 +322,20 @@ export function director() {
             // 只允许从它起步的踩奶近道。目标一变，当前这条边落稳后立即改道。
             if (!remaining?.length || destination.pose!==target.pose || destination.mirror!==!!target.mirror) {
                 destination={pose:target.pose,mirror:!!target.mirror};
-                remaining=waypoints(current,destination);
+                remaining=waypoints(current,destination,ragdoll);
             }
             const distance=remaining.length;
             const next=remaining.shift();
+            if (current.pose==='turnA3' && trials.plan) {
+                current = next;
+                return { frame:{...target,...current,ink:null}, moving:remaining.length>0 || tracking };
+            }
+            const held = trials.holds?.[next.pose];
+            const sitting = sittingFrames(current.pose,next.pose);
             const stepping = next.pose.startsWith('walk');
             const waving = wag.test(current.pose) || wag.test(next.pose);
             const timing = !target.urgent && target.timing;
-            const span = timing ? timing.ms
+            const span = held || (sitting ? (target.urgent ? 38 : 85) : timing ? timing.ms
                 : distance === 1 && target.span && !target.urgent ? target.span
                 : target.urgent || next.pose.startsWith('dash') || current.pose.startsWith('dash') ? 28
                 // 留出看向另一侧和最后停稳的时间，跨步中段快一点。
@@ -321,10 +345,10 @@ export function director() {
                 : target.resting ? (target.tempo || 1) * (
                     /(?:Tune|Flick|Narrow|Taste|Follow)$/.test(next.pose) ? 88
                     : distance > 2 ? 100 : 135)
-                : distance > 4 ? 44 : distance > 1 ? 54 : 65;
+                : distance > 4 ? 44 : distance > 1 ? 54 : 65);
             const stride = stepping && distance === 1 && target.stepPhase != null;
-            const start = stride ? now - span * target.stepPhase : now;
-            edge = { from: current, to: next, start, end: start + span, timing, stride };
+            const start = stride ? now - span * target.stepPhase : heldUntil ?? now;
+            edge = { from: current, to: next, start, end: start + span, timing, stride, held, sitting };
         }
         if (!edge) {
             destination = remaining = null;
@@ -332,6 +356,13 @@ export function director() {
         }
         // 拍子绑在已出发的这一段上。换目标也先走完，定格时不抽掉主时钟的帧。
         const elapsed = now - edge.start;
+        if (edge.held) return { frame:{...target,...edge.to,ink:null}, moving:true };
+        if (edge.sitting) {
+            // 30 Hz 下偶尔跨过一张小幅补间，承重改变的原画必须至少看到一次。
+            const pose = edge.seen ? sittingPage(edge.from.pose,edge.to.pose,clamp(elapsed/(edge.end-edge.start))) : edge.from.pose;
+            edge.seen = true;
+            return { frame:{...target,pose,mirror:edge.from.mirror,ink:null}, moving:true };
+        }
         const ms = edge.timing?.twos ? Math.floor(elapsed * .03 + 1e-6) / .03 : elapsed;
         const u = clamp(ms / (edge.end - edge.start));
         const nudge = shift(edge.from.pose, edge.to.pose, u, target.purr !== undefined || edge.timing?.planted);

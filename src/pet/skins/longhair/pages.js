@@ -1,4 +1,9 @@
 import { colors, lines, transitions } from './between.js';
+import { redrawn, extraLines } from './redrawn.js';
+
+export function lineAt(i) {
+    return i<0 ? extraLines[~i] : lines[i];
+}
 
 // 酒馆只画一只。固定复用同一组 path，避免每帧解析 HTML、建立 use 的影子树和回收旧图。
 function painter(layer) {
@@ -13,7 +18,7 @@ function painter(layer) {
                 layer.append(path);
             }
             if(i>=previous.length) path.style.display='';
-            if(row[i]!==previous[i]) path.setAttribute('d',lines[row[i]]);
+            if(row[i]!==previous[i]) path.setAttribute('d',lineAt(row[i]));
             const color=colors[row[i+1]];
             if(row[i+1]!==previous[i+1]) path.setAttribute('fill',color);
             if(row[i+2]!==previous[i+2]) {
@@ -36,18 +41,30 @@ export function pages(book, root, layer) {
     const paint = layer && painter(layer);
     const defs = root.querySelector('defs') || document.querySelector('defs');
     const recent = new Map();
-    function page(from, to, progress, drawRow) {
-        if (from === to || !from || !to || !(progress > 0 && progress <= 1)) return null;
-        const reverse = from > to;
-        const pair = reverse ? to + '/' + from : from + '/' + to;
-        const samples = transitions[pair];
-        if (!samples) return null;
-        const i = Math.round((reverse ? 1-progress : progress)*(samples.length+1));
-        if (!i) return '#' + (reverse ? to : from);
-        if (i > samples.length) return '#' + (reverse ? from : to);
-        const row = samples[i-1];
-        const id = 'ink-' + pair.replace('/','-') + '-' + i;
-        const peek = from.startsWith('peek') && to.startsWith('peek');
+    function page(from, to, progress, drawRow, ragdoll = false) {
+        if (!from || !to || !(progress > 0 && progress <= 1)) return null;
+        if (from===to && !(ragdoll && redrawn[from])) return null;
+        let row, id, peek;
+        if (from!==to) {
+            const reverse = from > to;
+            const pair = reverse ? to + '/' + from : from + '/' + to;
+            const samples = transitions[pair];
+            if (!samples) return null;
+            const i = Math.round((reverse ? 1-progress : progress)*(samples.length+1));
+            if (i>0 && i<=samples.length) {
+                const patch = ragdoll && redrawn[pair]?.[i-1];
+                row = patch || samples[i-1];
+                // 两种花色共用 defs 和淘汰队列，只有换了笔画的布偶页另取名字。
+                id = 'ink-' + pair.replace('/','-') + '-' + i + (patch?'-r':'');
+                peek = from.startsWith('peek') && to.startsWith('peek');
+            } else from = (i===0) !== reverse ? from : to;
+        }
+        if (!row) {
+            row = ragdoll && redrawn[from];
+            if (!row) return '#' + from;
+            id = 'ink-p-' + from;
+            peek = from.startsWith('peek');
+        }
         if (drawRow) {
             drawRow(row, peek);
             return '#' + id;
@@ -68,7 +85,7 @@ export function pages(book, root, layer) {
                 const color=colors[row[j+1]], width=row[j+2];
                 const stroke=width ? 'style="stroke-width:calc('+width+'px + var(--edge,0px))"' : 'stroke="none"';
                 const gaze=color==='var(--eye)' ? ' style="transform:'+eyes+'"' : '';
-                html += '<path d="'+lines[row[j]]+'" fill="'+color+'" '+stroke+gaze+'/>';
+                html += '<path d="'+lineAt(row[j])+'" fill="'+color+'" '+stroke+gaze+'/>';
             }
             group.innerHTML = html;
             defs.append(group);

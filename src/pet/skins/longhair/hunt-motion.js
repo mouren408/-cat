@@ -1,20 +1,27 @@
 import { clamp, ease, arc, mix } from '../../motion.js';
-import { waypoints } from './paths.js';
+import { waypoints, trials, sittingFrames, sittingPage } from './paths.js';
 import { transitions } from './between.js';
 import { palms } from './palms.js';
+import { contactPoints } from './redrawn.js';
 
 // 坐标系与画稿相同，原点是脚底。先在向右的局部场景排好动作，最后整场镜像。
 export function reachOf(f,i) {
     const a = f.ink, r = f.rot*Math.PI/180;
     // 与 pages.js 取同一张补间纸稿，避免稀疏补间的手掌领先或落后判定。
-    let k;
+    let k, hands, offset;
     if (a) {
         const rev=a.from>a.to;
         const pair=rev?a.to+'/'+a.from:a.from+'/'+a.to;
         const n=(transitions[pair]?.length||0)+1;
-        k=rev?1-Math.round((1-a.t)*n)/n:Math.round(a.t*n)/n;
+        const index=Math.round((rev?1-a.t:a.t)*n);
+        k=rev?1-index/n:index/n;
+        // 布偶在下巴前定格换掌，原先两端求平均会提前碰到蝴蝶。
+        if (a.ragdoll && index>0 && index<n) {
+            hands=contactPoints[pair];
+            offset=(index-1)*4;
+        }
     }
-    const at = j => a ? mix(palms[a.from][j],palms[a.to][j],k) : palms[f.pose][j];
+    const at = j => hands ? hands[offset+j] : a ? mix(palms[a.from][j],palms[a.to][j],k) : palms[f.pose][j];
     const dx = (at(i*2)-120)*(f.mirror?-1:1), dy = at(i*2+1)-200;
     return {x:f.x+dx*Math.cos(r)-dy*Math.sin(r),y:f.y+dx*Math.sin(r)+dy*Math.cos(r)};
 }
@@ -31,13 +38,16 @@ export function planMove(id, f, s, v, rand) {
     let node = blank(f.pose,f.mirror,f.x), length=0;
     const clampX = x => clamp(x,Math.min(0,116-rear), Math.max(0,room-116));
     function line(pose, ms, mirror=node.mirror, toX=node.x) {
-        const steps = waypoints(node,{pose,mirror});
+        const steps = waypoints(node,{pose,mirror},s.ragdoll);
         if (!steps.length) steps.push({pose,mirror});
         const fromX = node.x;
         for (const [j,next] of steps.entries()) {
             const end = blank(next.pose,next.mirror,mix(fromX,toX,(j+1)/steps.length));
-            const span = beat*.001*(steps.length===1 ? ms : turns.test(next.pose)?28:j+1===steps.length?ms:51);
-            segments.push({a:node,b:end,start:length,span});
+            // 追逐有独立时钟，定格转身也必须整张落纸。三张 3/2/4 拍，不能让镜像早翻。
+            const hold = trials.holds?.[next.pose];
+            const sheet = hold || node.pose==='turnA3' || sittingFrames(node.pose,next.pose);
+            const span = hold ? hold/1000 : beat*.001*(steps.length===1 ? ms : turns.test(next.pose)?28:j+1===steps.length?ms:51);
+            segments.push({a:node,b:end,start:length,span,sheet});
             node=end;
             length+=span;
         }
@@ -194,13 +204,17 @@ export function planMove(id, f, s, v, rand) {
         hold(692);
     } else throw Error(id);
     function sample(t) {
-        const {a,b,start,span}=segments.find(piece=>t<piece.start+piece.span)||segments.at(-1);
+        const {a,b,start,span,sheet}=segments.find(piece=>t+(piece.sheet?1e-9:0)<piece.start+piece.span)||segments.at(-1);
         const u=clamp((t-start)/span);
+        if (sheet) {
+            const pose = sittingPage(a.pose,b.pose,u) || b.pose;
+            return {...blank(pose,b.mirror,mix(a.x,b.x,u)),strike:false,inFlight:false};
+        }
         const slow=span>.14 && a.x===b.x && u<1;
         const k=slow ? ease(Math.floor(u*span*30)/span/30) : mix(u,ease(u),.28);
         const h=land>launch?arc(clamp((t-launch)/(land-launch))):0;
         const out=blank(u<.5?a.pose:b.pose,b.mirror,mix(a.x,b.x,u));
-        if (a.pose!==b.pose && u<1) out.ink={from:a.pose,to:b.pose,t:k};
+        if (a.pose!==b.pose && u<1) out.ink={from:a.pose,to:b.pose,t:k,ragdoll:s.ragdoll};
         out.inFlight=h>0;
         out.rot=h*angle;
         out.y=-h*rise;

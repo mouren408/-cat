@@ -4,12 +4,17 @@ import { games } from './play.js';
 import { createIdle, variant } from './idle.js';
 import { scenes } from './scenes.js';
 import { pages } from './pages.js';
+import { redrawn } from './redrawn.js';
 import { footing } from './footing.js';
-import { director } from './paths.js';
+import { director, trials } from './paths.js';
 import { clamp, ease, arc } from '../../motion.js';
 import { createDie } from '../dango/die.js';
 import { act, gait, dash, leap, swat, dieBase, travel, quietTimes, restPlan, sleepStart, printStart, pounceSpan, batAt, light } from './actions.js';
 import { installBook, stage } from './stage.js';
+import { installStudy } from './study.js';
+
+// 布偶的正式入口与点播共用同一张路线表。其他花色仍走旧表。
+installStudy();
 
 // 同一份绘制入口供插件和逐帧样片使用。原点是脚底，所有道具按猫宽同比缩放。
 export function createLonghair(root, breed, sampleBook) {
@@ -51,6 +56,14 @@ export function createLonghair(root, breed, sampleBook) {
         still, previousFocus, yawnAt = 0, noticeAt = 0;
     if (!sampleBook) parts.layer.id = 'live-ink';
     const page = pages(ref, root, !sampleBook && parts.layer);
+    function printPage(ink, pose, stroke, rag, receive) {
+        if (ink?.page) {
+            const key = ink.page;
+            return rag && redrawn[key] ? page(key, key, 1, receive, true) : ref(key, stroke);
+        }
+        const mid = ink && page(ink.from, ink.to, ink.t, receive, rag);
+        return mid || (rag && redrawn[pose] ? page(pose, pose, 1, receive, true) : null);
+    }
     function redraw(s, stroke, point, size) {
         if (!sampleBook) lastPrint = [s, stroke, point, size];
         const { pose } = s;
@@ -66,16 +79,18 @@ export function createLonghair(root, breed, sampleBook) {
         const fast = paper && breed === 'ragdoll' &&
             !((s.writer || s.machine || s.print) && (s.ball || s.moth || s.dot));
         let row, peek;
-        const mid = ink && page(ink.from, ink.to, ink.t, fast && ((data, up) => {row = data; peek = up;}));
+        const rag = breed === 'ragdoll';
+        // 过渡和落掌原画都用原有的位图缓存。切到金吉拉时不沿用布偶改过的行。
+        const mid = printPage(ink, pose, stroke, rag, fast && ((data, up) => {row = data; peek = up;}));
         const direct = !sampleBook && mid?.startsWith('#ink-');
         const id = mid || href;
-        if (breed === 'ragdoll') probe?.draw?.(id, feet.point(), size);
+        if (breed === 'ragdoll') probe?.draw?.(id.startsWith('#ink-p-') ? '#'+id.slice(7) : id, feet.point(), size);
         if (!sampleBook && mid && !direct) ref(mid.slice(1), 0);
         const bitmap = fast && paper.draw(id, row, row ? null : root.getElementById(id.slice(1)),
             size, dark, +x, (row ? peek : id.startsWith('#peek')) ? 1 : +y, point, s);
         if (paper) paper.body.style.visibility = bitmap ? '' : 'hidden';
         // 2D 上下文丢失时同帧回到 SVG。看向同一处时不反复写入继承属性。
-        if (!bitmap && row) page(ink.from, ink.to, ink.t);
+        if (!bitmap && row) printPage(ink, pose, stroke, rag);
         const style = parts.skin.style;
         if (style.getPropertyValue('--gaze') !== x+'px') style.setProperty('--gaze', x+'px');
         if (style.getPropertyValue('--gaze-y') !== y+'px') style.setProperty('--gaze-y', y+'px');
@@ -258,7 +273,7 @@ export function createLonghair(root, breed, sampleBook) {
                 return;
             }
             const now = performance.now();
-            const { frame, moving } = guide(target, now);
+            const { frame, moving } = guide(target, now, breed==='ragdoll');
             const { drawn, moving: catching } = feet.follow(frame, point, size, now);
             const closing = putAwayToy(drawn, point, size, now);
             facing = !!drawn.mirror;
@@ -338,7 +353,9 @@ export function createLonghair(root, breed, sampleBook) {
         } else yarn.hidden = true;
     }
     function render(kind, point, size, state = {}) {
-        const s = act(kind, state);
+        const study = breed==='ragdoll' && trials.samples?.[state.move];
+        const s = study ? study.at(state) : act(kind, state);
+        if (breed==='ragdoll' && trials.plan && kind==='send' && ['turn','front'].includes(s.pose)) s.pose='stand0';
         const awake = kind === 'awake';
         if (!sampleBook) {
             const key = awake || kind === 'idle' ? kind + s.pose + state.idleMode : '';
@@ -439,8 +456,9 @@ export function createLonghair(root, breed, sampleBook) {
             return { x: point.x + frame.x * size / 240, y: point.y };
         },
         game: name => Object.hasOwn(games, name),
+        sample: name => breed==='ragdoll' && trials.samples?.[name],
         entry: name => scenes[name]?.[0][0],
-        sleepStart: () => sleepStart(poseOnScreen),
+        sleepStart: () => sleepStart(trials.sleepAnchor?.(poseOnScreen) ?? poseOnScreen),
         prepare,
         bindFrame(onStep, pending, diagnostics) {
             followButton = onStep;

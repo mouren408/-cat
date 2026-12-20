@@ -7,7 +7,7 @@ import { switches, browserUA, liveWindow, trial } from './frames.js';
 import { meter, showReport } from './display.js';
 
 // 离线小样和不提供 getExtensionManifest 的旧宿主用这一版。测试与发布清单校对。
-export const release = '0.3.5';
+export const release = '0.3.6';
 function snapshot(settings) {
     let current;
     try { current = probe.version?.(); } catch { /* 旧版宿主没有可用的清单接口。 */ }

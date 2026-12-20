@@ -378,7 +378,7 @@ export async function mountPet(ctx, stats) {
         if (cat.tracksCursor && move === 'butterfly' && !extra.scripted) {
             const mirror = cat.facing();
             const base = cat.perch() || 'stand0';
-            extra = { ...extra, encounter:createHunt(temper,{base,mirror,entry:cat.landing()}) };
+            extra = { ...extra, encounter:createHunt(temper,{base,mirror,entry:cat.landing(),ragdoll:skin==='ragdoll'}) };
         }
         action = {
             move, mirror: cat.facing?.(), keys: 1, time: 0, key: now, side: 1, point: anchor,
@@ -1747,13 +1747,14 @@ export async function mountPet(ctx, stats) {
     }
     // 小检查和单文件预览共用正常的选位、打断和作息逻辑。
     function tryMove(move) {
+        const sample = cat.sample?.(move);
         const free = move === 'noticeButterfly';
         if (free) move = 'butterfly';
-        if ((!cat.entry?.(move) && !['walk', 'dash', 'ledge', 'chase', 'doze'].includes(move)) || action?.job || drag || placing || !enabled())
+        if ((!sample && !cat.entry?.(move) && !['walk', 'dash', 'ledge', 'chase', 'doze'].includes(move)) || action?.job || drag || placing || !enabled())
             return;
         rhythm.touch();
         sleeping = false;
-        play(move, { scripted: !free });
+        play(move, { scripted: !free, ...sample?.cue });
     }
     probe.catChanged = syncProbe;
     probe.walk = () => {

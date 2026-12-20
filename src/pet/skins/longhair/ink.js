@@ -1,4 +1,5 @@
-import { colors, lines } from './between.js';
+import { colors } from './between.js';
+import { lineAt } from './pages.js';
 
 // 沿用画册里的路径和用色。没有 SVG foreignObject，避免 WebKit 中带变换的画布错位。
 const margin = 24, span = 240 + 2 * margin;
@@ -13,7 +14,7 @@ function paths(row, original, palette) {
         shapes.push({path, color: palette.get(color) || color, width, eye: color === 'var(--eye)'});
     }
     if (row) {
-        for (let i = 0; i < row.length; i += 3) line(lines[row[i]], colors[row[i+1]], row[i+2]);
+        for (let i = 0; i < row.length; i += 3) line(lineAt(row[i]), colors[row[i+1]], row[i+2]);
     } else {
         for (const node of original.children)
             line(node.getAttribute('d'), node.getAttribute('fill'), Number(node.getAttribute('stroke-width')));

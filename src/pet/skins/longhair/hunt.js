@@ -60,7 +60,7 @@ export function createHunt(temper,config={}) {
     const personality=faces[Math.floor(random()*faces.length)];
     const route=flight(fixed,random);
     let startMemory;
-    const s={base,entry,personality,seen:new Set(),stage:'open'};
+    const s={base,entry,personality,ragdoll:config.ragdoll,seen:new Set(),stage:'open'};
     // 一轮只有一次意外的机会，留给冲过头的落地，或追到一半突然鼻痒。
     let accident=random()<.05;
     const surpriseAt=accident ? 3.2+random()*3.1 : Infinity;

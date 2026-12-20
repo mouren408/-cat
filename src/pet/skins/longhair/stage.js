@@ -1,13 +1,15 @@
 import { drawings } from './art.js';
+import { trials } from './paths.js';
 
 // 插件在影子根内放一份，样片里的六只猫共用一份。只给用过的姿势准备另外两套笔迹。
 let originals;
 export function installBook(root, lazy = false) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.style.cssText = 'position:absolute;width:0;height:0;pointer-events:none';
-    svg.innerHTML = '<defs>' + (lazy ? '' : drawings) + '</defs>';
+    const book = trials.art ? drawings + trials.art : drawings;
+    svg.innerHTML = '<defs>' + (lazy ? '' : book) + '</defs>';
     // 布偶只在第一次用到某个姿势时装入该组，避免酒馆每次改主题都带上万条路径。
-    if (lazy) originals ??= new Map(Array.from(drawings.matchAll(/<g id="([^"]+)">[\s\S]*?<\/g>/g), m => [m[1], m[0]]));
+    if (lazy) originals ??= new Map(Array.from(book.matchAll(/<g id="([^"]+)">[\s\S]*?<\/g>/g), m => [m[1], m[0]]));
     root.append(svg);
     const defs = svg.firstElementChild;
     const images = new Map(Array.from(defs.children, (node) => [node.id, node]));
