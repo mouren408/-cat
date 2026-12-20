@@ -268,7 +268,9 @@ const swing = /^(?:purrSway|purrLift|purrArc|purrHigh|tailLift|(?:hip|chin|brace
 const turning = /^(?:turnIn|quarter|turn|cross\w*|pivot\w*|center|front)$/;
 // 呼噜时只让关节和头颈动。松手后赖着不起来的那一小段也不能叠加整只平移。
 const lying = /^(?:belly|roll|halfRoll)/;
-export function shift(a, b, u, purring = false) {
+export function shift(a, b, u, purring = false, ragdoll = false) {
+    // 折腕时重心由画稿带走。不要再让承重掌随整只猫往两边滑。
+    if (ragdoll && (a === 'foldFar' || b === 'foldFar' || a === 'foldNear' || b === 'foldNear')) return { x: 0, y: 0 };
     if (purring || lying.test(a) || lying.test(b)) return { x: 0, y: 0 };
     if (detail.test(a) || detail.test(b) || wag.test(a) || wag.test(b)) return { x: 0, y: 0 };
     if (a === 'purr' || b === 'purr' || a === 'blink' || b === 'blink') return { x: 0, y: 0 };
@@ -365,7 +367,7 @@ export function director() {
         }
         const ms = edge.timing?.twos ? Math.floor(elapsed * .03 + 1e-6) / .03 : elapsed;
         const u = clamp(ms / (edge.end - edge.start));
-        const nudge = shift(edge.from.pose, edge.to.pose, u, target.purr !== undefined || edge.timing?.planted);
+        const nudge = shift(edge.from.pose, edge.to.pose, u, target.purr !== undefined || edge.timing?.planted, ragdoll);
         const shown = u < 0.32 ? edge.from : edge.to;
         const ink = { from: edge.from.pose, to: edge.to.pose, t: edge.timing ? ease(u) : u*.67 + ease(u)*.33 };
         return { frame: { ...target, ...shown, ink, x: target.x + nudge.x, y: target.y + nudge.y }, moving: true };
